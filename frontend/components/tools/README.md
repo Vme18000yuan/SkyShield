@@ -186,8 +186,13 @@ YAML/代码预览继续保留内容驱动高度，不得为了统一密度而裁
 
 `/tools/repeater/` uses `use-http-repeater.ts` and `http-repeater.service.ts`.
 Sending is an explicit cancellable command with a fresh attempt ID; never
-retry it automatically. Tabs and history are in-memory and account scoped.
-History navigation and request editing must not perform network requests.
+retry it automatically. Tabs, selected tab, unsent Raw drafts and request
+settings are saved per account through `use-tool-workspace.ts` and
+`tool-workspace.service.ts`. Edits synchronously update a browser recovery copy;
+serialized server saves follow after 400 ms of inactivity and on navigation.
+Restoring drafts must never send a replay request. Deleting a request removes
+its saved tab. Received responses and send history remain in memory only.
+History navigation and request editing must not send traffic to the target.
 The transport service derives the destination from the Raw request's absolute
 URL or Host and supplies the existing sender API's `targetUrl`; it is never a
 page input. This is one request contract, with no fallback or automatic resend.
@@ -209,3 +214,20 @@ ALPN enforcement and connection-header normalization. HTTP/2 Raw/Hex/download
 are decoded message views, labeled accordingly. The editable draft/history
 preserve the submitted HTTP/2 text so a decoded `:authority` view cannot change
 the connection destination on resend. HTTP/3 is rejected without sending.
+
+## Notebook
+
+`/tools/notebook/` uses the same account-scoped workspace persistence for note
+titles, Markdown source, note selection and deletions. It supports multiple
+notes, normal editor copy/paste, a Copy Markdown button, and a GFM preview with
+headings, lists, task lists, tables and fenced code. Raw HTML is disabled in the
+preview. Deleting a note requires confirmation.
+
+Both editors show loading, saving, saved and failure states. Failed saves retain
+the current content for retry, and local recovery is separate from successful
+server persistence. Each workspace document can contain up to 32 MiB; oversize
+content is retained locally/in memory with an explicit unsynced warning.
+Revision conflicts across windows or devices require the user to choose the
+current content or the server version. Owner-bound API calls prevent delayed
+autosaves from being written under a different signed-in account. Saved content
+has no time-based expiration. Database backups include both workspaces.

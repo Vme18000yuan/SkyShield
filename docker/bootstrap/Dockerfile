@@ -46,6 +46,8 @@ RUN apk add --no-cache \
     ca-certificates \
     docker-cli=29.5.2-r0 \
     docker-cli-compose=2.40.3-r6 \
+    docker-cli-buildx \
+    python3 \
     openssl
 
 WORKDIR /app
@@ -58,6 +60,8 @@ COPY docker/bootstrap/cert-init.sh /usr/local/bin/lunafox-cert-init
 COPY docker/bootstrap/config-init.sh /usr/local/bin/lunafox-config-init
 COPY docker/bootstrap/release.sh /usr/local/bin/skyshield-release
 COPY deploy.sh /usr/local/bin/skyshield-deploy
+COPY scripts/afrog-manager.py /usr/local/lib/skyshield/scripts/afrog-manager.py
+COPY tools/afrog /usr/local/lib/skyshield/tools/afrog
 COPY docker/bootstrap/release-init.sh /usr/local/bin/skyshield-release-init
 COPY scripts/tianqiong-volume-preflight.sh /usr/local/bin/tianqiong-volume-preflight
 COPY compose.release.yaml engine-inventory.yaml /usr/local/share/skyshield/

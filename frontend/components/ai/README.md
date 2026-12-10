@@ -1,5 +1,16 @@
 # AI conversation exploration
 
+`conversation-files.tsx` adds the shared file browser to ordinary chat and task
+MainAgent conversations. Fetches start when its dialog opens. Conversation UUIDs
+use session scope; workbench conversation/segment IDs resolve to their task ID.
+The browser supports directory navigation, cursor pagination, refresh and binary
+downloads through the authenticated API client. Closing it aborts an active
+download, and changing scope remounts directory state. No evidence-preview
+truncation is applied to downloads. Files must already exist in the workspace;
+chat text alone is not an artifact. Task and conversation workspaces are separate.
+Focused tests cover navigation, scope changes, paging, failure/retry and download
+cancellation; the service tests check binary transport and path query parameters.
+
 The conversation exploration view follows the graph canvas and card composition
 in `CodeScan-Artex/web/src/components/exploration-graph.tsx` (revision `74d34c7`,
 AGPL-3.0). The layering algorithm is adapted in `conversation-graph-layout.ts`.

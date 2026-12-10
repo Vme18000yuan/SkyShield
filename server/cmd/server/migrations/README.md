@@ -9,6 +9,16 @@ published baseline is the exact `000001_init_schema.up.sql` and
 `000001_init_schema.down.sql` pair; future schema changes must use numbered
 forward migrations.
 
+## Personal Tool Workspaces
+
+Forward migration `000115_personal_tool_workspaces` adds the private
+`user_tool_workspace` table for HTTP Repeater drafts and Markdown notes. It does
+not change existing tables or records. Tenant, owner and workspace kind form its
+primary key; revisions and mutation UUIDs prevent silent concurrent overwrites.
+Documents use UTF-8 JSON stored as text to preserve escaped NUL bytes and exact
+request line endings, bounded to 32 MiB per workspace. Include this table in
+database backups. Its down migration is destructive test teardown only.
+
 ## Upgrade Operation Baseline
 
 The frozen `000001` baseline includes `upgrade_operation`, the Server-owned

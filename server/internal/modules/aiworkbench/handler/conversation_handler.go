@@ -43,6 +43,7 @@ type ConversationHandler struct {
 	app      conversationApplication
 	side     *aiapp.SideQuestionFacade
 	traffic  *aiapp.ConversationTrafficFacade
+	files    *aiapp.WorkspaceFilesFacade
 }
 
 func NewConversationHandler(app conversationApplication, side ...*aiapp.SideQuestionFacade) *ConversationHandler {

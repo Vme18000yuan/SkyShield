@@ -4,6 +4,18 @@
 
 天穹（SkyShield）把组织资产、传统扫描结果、AI 对话与任务、漏洞证据和通知记录汇集到同一平台。从组织定位到根域名后，可以查看关联资产，再追溯一条发现来自哪次运行、哪份证据，以及是否已经复核。项目基于 LunaFox，并集成 ARTEX 和 Norma 运行时。请仅对明确授权的目标使用扫描和测试功能。
 
+## 部署环境与建议配置
+
+部署环境为 **Ubuntu**，建议单机配置如下：
+
+| 项目 | 建议配置 |
+| --- | --- |
+| CPU | 4 核 |
+| 内存 | 16 GB |
+| 存储 | 250 GB |
+
+本地部署和 Docker 部署均按此配置规划。存储用于程序、容器镜像、数据库、固件样本、证据及备份；增加并发任务或长期保留大量数据时，应相应扩容。
+
 ## 部署后从哪里访问
 
 | 部署方式 | 本机浏览器 | 同一局域网 | 默认监听 |
@@ -23,12 +35,35 @@
 | --- | --- |
 | 资产 → 选择组织 | 查看根域名、子域名、IP 数量和资产明细。根域名详情提供层级树和可折叠拓扑，默认隐藏已识别的 CDN 节点，可按需显示。 |
 | AI 对话 → 探索链路 | 按任务阅读一次运行，查看每段的目的、来源、实际步骤及登记的发现。 |
+| AI 对话 → 会话文件 | 浏览当前会话目录及子目录，下载 Agent 保存的完整报告、生成文件和上传附件。服务器与 Docker 部署均可直接下载到浏览器所在电脑。 |
 | 固件安全工作台 → 项目概况 / AI 任务 / 固件项目 / 固件漏洞 | 上传镜像，通过独立固件 Agent 使用 REA/Ghidra 等工具开展静态安全与合规检查，查看证据并导出六章测试报告；Markdown/PDF 漏洞详情包含 AI 任务中最新保存的完整报告，历史项目可直接重新导出。[部署与范围](docs/19-固件安全工作台.md) |
 | AI 对话 / AI 任务 → 反连监控 | 为 SSRF 等授权测试分配独立 HTTP/HTTPS、可选 DNS 地址，查看回连证据；AI 可自动申请、等待和停止探针。 |
 | 漏洞管理 → 漏洞详情 | 分别查看漏洞名称、类型、来源和复核状态。已保存的 HTTP 请求和响应可按 Raw 格式核对。 |
 | AI 设置 → AI 通知推送 | 配置漏洞通知渠道，查看投递记录和失败原因。 |
-| 工具 → 数据包重放 | 手动查看和发送 HTTP Raw 报文，核对返回的响应。 |
+| 工具 → 数据包重放 | 手动查看和发送 HTTP Raw 报文；未发送的请求草稿、标签和设置也会按账号自动保存。 |
+| 工具 → 记事本 | 创建多篇 Markdown 笔记，支持编辑、预览、复制粘贴和按账号自动保存。 |
+| AI 设置 → MCP → afrog_readonly | 查询 afrog 已有发现、证据和观测记录，支持独立版本检查、更新和回退。[接入与更新](docs/20-afrog接入与更新.md) |
 | 页面右上角 MCP → 客户端授权与连接诊断 | 为外部客户端选择组织和工具，签发、轮换或撤销密钥，验证实际地址、鉴权和工具发现。 |
+
+### 请求草稿与记事本
+
+在 **工具 → 数据包重放** 粘贴请求后，即使没有点击发送，切换页面或刷新后也能恢复草稿。点击请求标签上的删除按钮才会移除该请求；恢复草稿不会自动发送。发送历史与收到的响应仅保留在当前页面。
+
+在 **工具 → 记事本** 点击 **新建笔记**，输入标题和 Markdown 内容，可切换预览或复制 Markdown。支持标题、列表、代码块、表格和任务清单，删除笔记需确认。
+
+两个工具都会立即暂存编辑内容，并自动同步到当前账号。以“已保存到当前账号”为服务器保存成功的标志；同步失败时保留内容并提供重试，多窗口或设备发生冲突时可选择保留版本。每个工具的工作区上限为 32 MiB，超限会提示，已保存内容不会自动过期。
+
+### 下载 AI 对话生成的文件
+
+打开已有对话，点击顶部的 **会话文件**，进入报告所在目录后点击 **下载**。支持 Auto、内置和自定义 Agent；代码审计、内网和固件对话使用所属任务的共享目录，任务详情的主对话也提供同一入口。Auto 创建的独立任务文件需进入对应任务的主对话下载。
+
+列表支持分页和手动刷新，对话运行时自动刷新。只展示实际保存在当前会话或任务目录中的文件；若报告仅出现在聊天文本中，需要先让 Agent 保存为文件。建议生成完成后再下载，避免读取仍在写入的文件。下载保留完整原始内容，不受漏洞证据快照的 128 KiB 截断限制。
+
+### AI 对话漏洞证据
+
+`report_vulnerability` 每次提交的证据文件与流量 ID **合计最多 100 项**，序列化后的证据快照总大小最多 **16 MiB**，包括证据说明、请求、响应和元数据。超过任一限制会明确报错，本批不会入库；可减少本批证据后分批重新提交，并以每次返回的 `vulnerability_id` 确认成功。这是单次提交限制，累计证据可通过后续提交追加。
+
+单文件快照、单条流量的请求和响应各保留最多 128 KiB，超出时标记截断。完整原始文件应另行归档。详见[后端证据入库说明](server/README.md#ai-对话漏洞证据)。
 
 ### 怎样读懂探索链路
 
@@ -46,7 +81,7 @@
 
 ## 本地一键部署
 
-Linux 需安装 Go 1.26.10、Node.js 22、pnpm、Python 3、PostgreSQL 和 Redis。在项目根目录运行对应命令。
+Ubuntu 本地部署需安装 Go 1.26.10、Node.js 22、pnpm、Python 3、PostgreSQL 和 Redis。在项目根目录运行对应命令。
 
 ```bash
 ./local.sh start       # 首次部署或按当前源码重新构建
@@ -60,7 +95,7 @@ Linux 需安装 Go 1.26.10、Node.js 22、pnpm、Python 3、PostgreSQL 和 Redis
 
 ## Docker 一键部署
 
-v0.1.1 支持 **Linux amd64、Docker Engine 28 或更新版本**。全新机器只需 Docker；Compose、证书生成、数据库初始化、默认字典和工具均由镜像提供，不需要本机 Go、Node、Python 或 OpenSSL。
+v0.1.2 支持 **Linux amd64、Docker Engine 28 或更新版本**。全新机器只需 Docker；Compose、证书生成、数据库初始化、默认字典和工具均由镜像提供，不需要本机 Go、Node、Python 或 OpenSSL。
 
 使用本仓库最新的 [deploy.sh](https://raw.githubusercontent.com/Vme18000yuan/SkyShield/main/deploy.sh)（替换服务器 IP）；单独下载该脚本即可，无需下载源码：
 
@@ -83,18 +118,18 @@ SKYSHIELD_PULL_IDLE_TIMEOUT=600 SKYSHIELD_PULL_ATTEMPTS=4 PUBLIC_HOST=服务器I
 
 镜像下载使用 **Docker daemon 的网络和代理设置**；`SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 配置的是应用容器的代理，不能代替 daemon 代理。可参阅 [Docker daemon 代理配置](https://docs.docker.com/engine/daemon/proxy/)。若多次重试仍失败，请检查 daemon 到 Docker Hub 及其镜像下载节点的连接。
 
-v0.1.1 的 bootstrap 镜像已包含上述重试逻辑，也可直接运行镜像部署：
+v0.1.2 的 bootstrap 镜像已包含上述重试逻辑，也可直接运行镜像部署：
 
 ```bash
 docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock \
   -e PUBLIC_HOST=服务器IP -e PUBLIC_PORT=8443 \
   --entrypoint /usr/local/bin/skyshield-release \
-  solder110/skyshield-bootstrap:v0.1.1 up
+  solder110/skyshield-bootstrap:v0.1.2 up
 ```
 
 访问 `https://服务器IP:8443`，首次使用自签名证书。数据库、JWT、AI 加密密钥在新机器首次启动时随机生成，存入 `tianqiong_secrets` 数据卷；模型、FOFA/Hunter/Shodan 等 API Key 需在界面重新配置。发布镜像不包含开发机配置或业务数据。
 
-五个应用镜像为 `solder110/skyshield-{server,frontend,bootstrap,nginx,firmware-worker}:v0.1.1`。8 个扫描引擎使用公开的 `solder110/skyshield-engine-*` 镜像，按 digest 固定并验证 GitHub OIDC 签名；闭源 Agent 仍从其上游仓库直接拉取。当前完整应用发布仅验证 Linux amd64。
+五个应用镜像为 `solder110/skyshield-{server,frontend,bootstrap,nginx,firmware-worker}:v0.1.2`。8 个扫描引擎使用公开的 `solder110/skyshield-engine-*` 镜像，按 digest 固定并验证 GitHub OIDC 签名；闭源 Agent 仍从其上游仓库直接拉取。当前完整应用发布仅验证 Linux amd64。
 
 `compose.release.yaml` 使用 Docker 网桥和命名数据卷，仅 Docker socket 需要宿主挂载。配置代理可在系统设置完成；宿主的 VPN/DNS/PAC 不会作为镜像配置复制到新机器。需要旧版宿主网络适配或从源码构建时，继续使用 `./docker.sh`。已有本地/源码部署应先备份并手动迁移密钥与数据，不要直接覆盖。[部署与迁移说明](docs/15-Docker一键部署.md)
 

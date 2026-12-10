@@ -4,8 +4,12 @@ import * as React from "react"
 import { useTranslations } from "next-intl"
 import { useAuth } from "@/hooks/use-auth"
 import { useHttpRepeater } from "@/hooks/use-http-repeater"
+import { useToolWorkspace } from "@/hooks/use-tool-workspace"
+import { WorkspaceSaveStatus } from "@/components/tools/workspace-save-status"
+import type { RepeaterDocument } from "@/lib/tool-workspace-documents"
 import { deriveReplayTarget, normalizeReplayRequest } from "@/services/http-repeater-target"
 import { Button } from "@/components/ui/button"
+import { semanticIcons } from "@/components/icons/semantic-icons"
 import { Input } from "@/components/ui/input"
 import { CodeEditor } from "@/components/shared/editors/code-editor"
 import { HttpRawMessage, httpRawLabels, HTTP_RAW_EXCHANGE_LAYOUT } from "@/components/shared/response-evidence"
@@ -15,11 +19,20 @@ import { cn, formatBytes } from "@/lib/utils"
 
 export function RepeaterWorkspace() {
   const user = useAuth().data?.user?.id
-  return <RepeaterWorkspaceInner key={user ?? "anonymous"} enabled={!!user} />
+  return user ? <SavedRepeaterWorkspace key={user} user={user} /> : null
 }
 
-function RepeaterWorkspaceInner({ enabled }: { enabled: boolean }) {
-  const state = useHttpRepeater()
+function SavedRepeaterWorkspace({ user }: { user: number }) {
+  const workspace = useToolWorkspace(user, "repeater")
+  return <div className="space-y-3">
+    <WorkspaceSaveStatus state={workspace} store={workspace.store} />
+    {workspace.ready && <RepeaterWorkspaceInner key={workspace.reset} initial={workspace.document as RepeaterDocument} onSave={workspace.store.update} />}
+  </div>
+}
+
+function RepeaterWorkspaceInner({ initial, onSave }: { initial: RepeaterDocument; onSave: (document: RepeaterDocument) => void }) {
+  const enabled = true
+  const state = useHttpRepeater(initial, onSave)
   const t = useTranslations("repeater")
   const rawLabels = httpRawLabels(useTranslations("httpRaw"))
   const tab = state.active, result = state.selected?.result
@@ -56,7 +69,7 @@ function RepeaterWorkspaceInner({ enabled }: { enabled: boolean }) {
     <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={t("sessions")}>
       {state.tabs.map(item => <div key={item.id} className="flex items-center rounded border">
         <Button role="tab" aria-selected={item.id === tab.id} variant={item.id === tab.id ? "secondary" : "ghost"} size="sm" onClick={() => state.setActiveId(item.id)}>{t("tab", { number: item.number })}{item.pending ? " …" : ""}</Button>
-        <Button variant="ghost" size="icon-sm" aria-label={t("closeTab", { number: item.number })} onClick={() => state.close(item.id)}>×</Button>
+        <Button variant="ghost" size="icon-sm" aria-label={t("closeTab", { number: item.number })} title={t("closeTab", { number: item.number })} onClick={() => state.close(item.id)}><semanticIcons.action.delete className="size-4" /></Button>
       </div>)}
       <Button variant="outline" size="sm" disabled={state.tabs.length >= 6} onClick={() => state.add()}>{t("newTab")}</Button>
       <Button variant="ghost" size="sm" disabled={state.tabs.length >= 6} onClick={() => state.add(true)}>{t("duplicateTab")}</Button>

@@ -21,6 +21,13 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	// File paths and traffic IDs share one per-report item budget.
+	maxReportEvidenceItems = 100
+	// Includes the complete serialized evidence array, with JSON escaping and metadata.
+	maxReportEvidenceBytes = 16 << 20
+)
+
 var ErrForbidden = errors.New("无权访问该对话或运行已结束")
 var ErrNotFound = errors.New("证据不存在或无权访问")
 
@@ -70,8 +77,11 @@ func validateReport(r Report) error {
 	if r.Severity != securitydomain.NormalizeSeverity(r.Severity) {
 		return errors.New("严重程度无效")
 	}
-	if !utf8.ValidString(r.Name+r.URL+r.VulnType+r.Summary+r.Evidence+r.Request+r.Response) || strings.ContainsRune(r.Name+r.URL+r.VulnType+r.Summary+r.Evidence+r.Request+r.Response, '\x00') || len(r.EvidencePaths) > 8 || len(r.TrafficIDs) > 8 {
-		return errors.New("证据格式无效或数量超过限制")
+	if !utf8.ValidString(r.Name+r.URL+r.VulnType+r.Summary+r.Evidence+r.Request+r.Response) || strings.ContainsRune(r.Name+r.URL+r.VulnType+r.Summary+r.Evidence+r.Request+r.Response, '\x00') {
+		return errors.New("报告文本格式无效：必须为有效 UTF-8，且不能包含 NUL 字符")
+	}
+	if count := len(r.EvidencePaths) + len(r.TrafficIDs); count > maxReportEvidenceItems {
+		return fmt.Errorf("证据数量超过限制：evidence_paths 与 traffic_ids 合计最多 %d 项，当前 %d 项（文件 %d，流量 %d）；请分批提交", maxReportEvidenceItems, count, len(r.EvidencePaths), len(r.TrafficIDs))
 	}
 	if strings.TrimSpace(r.Evidence+r.Request+r.Response) == "" && len(r.EvidencePaths)+len(r.TrafficIDs) == 0 {
 		return errors.New("请提供证据说明、证据文件或已记录的流量 ID")
@@ -151,7 +161,7 @@ AND m.role IN ('admin','analyst') AND u.is_active AND t.status='active' FOR UPDA
 		if err = tx.Raw(`SELECT id FROM target WHERE id=? AND deleted_at IS NULL FOR SHARE`, matches[0].ID).Row().Scan(&targetID); err != nil {
 			return err
 		}
-		evidence, err := s.snapshot(ctx, user, tenant, conversation, input)
+		body, err := s.snapshot(ctx, user, tenant, conversation, input)
 		if err != nil {
 			return err
 		}
@@ -171,10 +181,6 @@ AND m.role IN ('admin','analyst') AND u.is_active AND t.status='active' FOR UPDA
 		}
 		// Link an existing registry endpoint without creating a speculative asset.
 		if err = tx.Exec(`UPDATE vulnerability v SET asset_id=(SELECT min(b.asset_id) FROM endpoint e JOIN asset_endpoint_binding b ON b.endpoint_id=e.id JOIN asset_entity a ON a.id=b.asset_id WHERE a.tenant_id=?::uuid AND e.target_id=v.target_id AND e.url=v.url HAVING count(DISTINCT b.asset_id)=1) WHERE v.id=? AND v.asset_id IS NULL`, tenant, out.VulnerabilityID).Error; err != nil {
-			return err
-		}
-		body, err := json.Marshal(evidence)
-		if err != nil {
 			return err
 		}
 		var live bool

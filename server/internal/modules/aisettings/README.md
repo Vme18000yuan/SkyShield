@@ -63,7 +63,17 @@ changing administrators' descriptions, enabled flags or Agent bindings.
 
 ## Default MCP servers
 
-Only the disabled `browser` (Playwright) MCP is seeded by default. ScopeSentry
+The disabled `browser` (Playwright) and `afrog_readonly` MCP entries are seeded
+once, with no Agent bindings. The afrog entry reads existing results through the
+separately installed observation gateway; it does not expose scanning or PoC
+execution. `./afrog.sh install` manages its independent Docker service, and
+`./afrog.sh connect` verifies its four-tool catalog and saves an encrypted
+connection through the bounded, stdin-only `server afrog-mcp-configure` command.
+Configuration preserves existing enabled state and Agent visibility. Gateway
+public names use underscores for model API compatibility. Updates retain the
+connection and previous data volume; see `docs/20-afrog接入与更新.md`.
+
+ScopeSentry
 is no longer preinstalled, including in ARTEX's embedded schema. Migration
 000114 removes the untouched ScopeSentry placeholder created by the original
 seed transaction. Its seed marker is retained so an older binary also respects

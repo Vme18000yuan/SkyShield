@@ -91,6 +91,7 @@ let mockResetFns: {
   resetMockLoginVisualDiscoverability: () => unknown
   resetMockUpgradeOperation: () => unknown
   resetMockAgentLicense: () => unknown
+  resetMockToolWorkspaces: () => unknown
 } | null = null
 
 async function getMockPlatform() {
@@ -106,6 +107,7 @@ async function getMockPlatform() {
       import("./mock/data/agent-license"),
     ])
     mockResetFns = {
+      resetMockToolWorkspaces: (await import("./mock/handlers/tool-workspaces")).resetMockToolWorkspaces,
       resetMockScenario: scenariosMod.resetMockScenario,
       resetMockScheduledScans: scheduledScansMod.resetMockScheduledScans,
       resetMockMcpKey: mcpKeyMod.resetMockMcpKey,
@@ -134,6 +136,7 @@ afterEach(async () => {
     resetFns?.resetMockLoginVisualDiscoverability()
     resetFns?.resetMockUpgradeOperation()
     resetFns?.resetMockAgentLicense()
+    resetFns?.resetMockToolWorkspaces()
   }
 })
 

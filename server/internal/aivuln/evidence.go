@@ -71,10 +71,12 @@ func readEvidence(root *os.Root, name string) Evidence {
 	return out
 }
 
-func (s *Service) snapshot(ctx context.Context, user int, tenant, conversation string, input Report) ([]Evidence, error) {
-	items := []Evidence{}
+func (s *Service) snapshot(ctx context.Context, user int, tenant, conversation string, input Report) (json.RawMessage, error) {
+	var batch evidenceBatch
 	if input.Evidence != "" || input.Request != "" || input.Response != "" {
-		items = append(items, Evidence{Name: "Agent 证据说明", Source: "agent_report", Text: input.Evidence, Request: input.Request, Response: input.Response})
+		if err := batch.add(Evidence{Name: "Agent 证据说明", Source: "agent_report", Text: input.Evidence, Request: input.Request, Response: input.Response}); err != nil {
+			return nil, err
+		}
 	}
 	if len(input.EvidencePaths) > 0 {
 		// OpenRoot contains all traversal, including symlinks, within this session.
@@ -93,7 +95,9 @@ func (s *Service) snapshot(ctx context.Context, user int, tenant, conversation s
 			if item.Error != "" {
 				return nil, fmt.Errorf("%s: %s", name, item.Error)
 			}
-			items = append(items, item)
+			if err := batch.add(item); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, id := range input.TrafficIDs {
@@ -113,9 +117,11 @@ func (s *Service) snapshot(ctx context.Context, user int, tenant, conversation s
 			item.Response = strings.ToValidUTF8(item.Response[:maxEvidenceBytes], "�")
 			item.Truncated = true
 		}
-		items = append(items, item)
+		if err := batch.add(item); err != nil {
+			return nil, err
+		}
 	}
-	return items, nil
+	return batch.json(), nil
 }
 
 // EvidenceForVulnerability never accepts a client-supplied filesystem path.

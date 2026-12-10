@@ -800,6 +800,13 @@
       "up": "000114_retire_scopesentry_default_mcp.up.sql",
       "down": "000114_retire_scopesentry_default_mcp.down.sql",
       "checksum": "sha256:493179685ce7b21398cf0577438124fe4e8f2bf7f8cd7bdb11a9f528666a175d"
+    },
+    {
+      "id": "000115",
+      "slug": "personal_tool_workspaces",
+      "up": "000115_personal_tool_workspaces.up.sql",
+      "down": "000115_personal_tool_workspaces.down.sql",
+      "checksum": "sha256:f6e31c5e517182241b2ee33aef112eb91d5f2d417d40fd3b924ae16be5e69ddf"
     }
   ]
 }

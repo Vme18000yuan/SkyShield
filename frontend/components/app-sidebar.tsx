@@ -425,6 +425,7 @@ export function AppSidebar({ warmup = false, ...props }: React.ComponentProps<ty
             label: t('tools'),
             items: [
                 { title: t('repeater'), url: "/tools/repeater/", icon: semanticIcons.action.refresh },
+                { title: t('notebook'), url: "/tools/notebook/", icon: semanticIcons.action.edit },
                 {
                     title: t('spaceSearch'),
                     url: "/tools/space-search/",

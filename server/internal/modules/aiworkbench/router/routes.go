@@ -13,6 +13,10 @@ func RegisterAIWorkbenchRoutes(protected *gin.RouterGroup, h *handler.Conversati
 	protected.DELETE("/aiConversations/:conversation", h.Delete)
 	protected.POST("/aiConversationDeletions", h.BatchDelete)
 	protected.POST("/aiChatAttachments", h.Upload)
+	for _, prefix := range []string{"/aiConversations/:conversation", "/aiTasks/:task"} {
+		protected.GET(prefix+"/files", h.WorkspaceFiles)
+		protected.GET(prefix+"/files/download", h.DownloadWorkspaceFile)
+	}
 	protected.GET("/aiConversations/:conversation/messages", h.Messages)
 	protected.GET("/aiConversations/:conversation/messages/:activity", h.MessageDetail)
 	for _, path := range []string{"/aiConversations/:conversation/side-questions", "/aiTasks/:task/chat/side-questions", "/aiTasks/:task/mainSessions/:segment/side-questions", "/aiTasks/:task/intents/:intent/side-questions"} {

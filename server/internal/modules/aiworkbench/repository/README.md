@@ -1,5 +1,29 @@
 # Conversation storage
 
+## Workspace file downloads
+
+`GET /v1/aiConversations/:conversation/files` and
+`GET /v1/aiTasks/:task/files` list one directory; `path` is a canonical relative
+path (empty for root), `cursor` defaults to 0 and `pageSize` defaults to 50 (1–100).
+Responses contain `items` and an optional `nextCursor`. Each item has
+`displayName`, `path`, `kind`, `size` and `modifiedAt`; no absolute host paths are
+returned. Paging uses directory offsets, so changes during execution may alter
+page boundaries. Refresh after generation finishes for the final directory.
+
+Append `/download?path=...` to stream a regular file as an attachment, with range
+request support, `no-store` and `nosniff`. Downloads preserve the original bytes,
+independently of vulnerability evidence snapshot limits. Successful downloads
+clear the server's normal 30-second write deadline and disable proxy buffering;
+disconnects still cancel the request. The existing attachment
+scope authorization checks active account/tenant membership and resource owner
+before filesystem access. Staging is excluded. On Ubuntu/Linux, directory-fd
+traversal with `O_NOFOLLOW` rejects symlinks in all scope ancestors and artifact
+paths; special files are not listed or downloaded. Missing new workspaces list
+as empty without creating directories. Workbench chats share task files; ordinary
+chats use their own session directory, separate from tasks created by Auto.
+
+## Execution and transcripts
+
 Task execution failures pause the task for explicit recovery. The resume
 control also accepts historical failed tasks, retaining their exploration,
 source revision, findings, completed intents, and execution transcripts.

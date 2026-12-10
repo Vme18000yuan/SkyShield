@@ -35,6 +35,8 @@
 !tools/
 !tools/recording/
 !tools/recording/**
+!tools/afrog/
+!tools/afrog/**
 !docker/
 !docker/nginx/
 !docker/nginx/**
@@ -43,6 +45,7 @@
 !scripts/
 !scripts/install-intranet-tools.py
 !scripts/tianqiong-volume-preflight.sh
+!scripts/afrog-manager.py
 !scripts/intranet-fscan/
 !scripts/intranet-fscan/**
 !scripts/intranet-impacket/

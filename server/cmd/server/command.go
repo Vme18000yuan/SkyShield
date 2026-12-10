@@ -20,6 +20,7 @@ const (
 	serverCommandWordlistResourceMigration
 	serverCommandMigrationUp
 	serverCommandAgentReady
+	serverCommandAfrogConfigure
 )
 
 type serverCommand struct {
@@ -98,6 +99,8 @@ func parseServerCommand(args []string) (serverCommand, error) {
 			return serverCommand{kind: serverCommandResetAdmin, program: program}, nil
 		case "agent-ready":
 			return serverCommand{kind: serverCommandAgentReady, program: program}, nil
+		case "afrog-mcp-configure":
+			return serverCommand{kind: serverCommandAfrogConfigure, program: program}, nil
 		case "wordlist-resource-migrate":
 			return serverCommand{kind: serverCommandWordlistResourceMigration, program: program}, nil
 		}
@@ -113,5 +116,5 @@ func serverUsage(program string) string {
 	if program == "" || program == "." {
 		program = "server"
 	}
-	return fmt.Sprintf("Usage: %s [engine-bootstrap|engine-inventory|fingerprint-bootstrap <staged-corpus-path>|wordlist-bootstrap <manifest-path> <source-directory>|agent-bootstrap|local-agent-bootstrap <credentials-path> <hostname> <agent-version>|resetadmin|agent-ready|wordlist-resource-migrate|migrate up]\n", program)
+	return fmt.Sprintf("Usage: %s [engine-bootstrap|engine-inventory|fingerprint-bootstrap <staged-corpus-path>|wordlist-bootstrap <manifest-path> <source-directory>|agent-bootstrap|local-agent-bootstrap <credentials-path> <hostname> <agent-version>|resetadmin|agent-ready|afrog-mcp-configure|wordlist-resource-migrate|migrate up]\n", program)
 }

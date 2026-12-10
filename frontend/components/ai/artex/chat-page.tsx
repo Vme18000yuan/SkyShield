@@ -35,6 +35,7 @@ import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/
 import { Transcript } from "@/components/ai/artex/transcript";
 import { ConversationTraffic } from "@/components/ai/artex/task-traffic";
 import { ConversationExploration } from "@/components/ai/conversation-exploration";
+import { ConversationFiles } from "@/components/ai/conversation-files";
 import { OASTPanel } from "@/components/ai/oast-panel";
 import {
   AlertDialog,
@@ -913,6 +914,7 @@ function ChatView({
         )}
         {running && <LiveBadge />}
         <SideQuestionButton side={side} />
+        <ConversationFiles key={conv.id} scope={sourceOnly ? "task" : "session"} scopeId={sourceOnly ? taskId.split(":")[0] : conv.id} running={running} />
         {sourceOnly ? <>
           <Button variant="outline" size="sm" onClick={() => setExplorationOpen(true)}><Network className="size-3.5" />探索链路图</Button>
           {firmwareOnly && <Button variant="outline" size="sm" render={<Link href={conv.firmware_project_id && conv.firmware_run_id ? `/firmware-audit/projects/${conv.firmware_project_id}/runs/${conv.firmware_run_id}/` : "/firmware-audit/projects/"} />}>固件项目与报告</Button>}

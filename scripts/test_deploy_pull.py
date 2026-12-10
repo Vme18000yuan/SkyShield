@@ -45,6 +45,14 @@ case "$1" in
             n=$((n + 1))
           done
         fi
+        if [ "$FAKE_MODE" = burst ] && [ "$phase" = application ]; then
+          n=0
+          while [ "$n" -lt 400 ]; do
+            echo "layer-$n Downloading [====>] 10MB/100MB"
+            n=$((n + 1))
+          done
+          sleep 2
+        fi
         if [ "$FAKE_MODE" = delayed ] && [ "$phase" = application ]; then sleep 3; fi
         echo "$phase Pulled"
         ;;
@@ -69,6 +77,7 @@ class DeployPullTest(unittest.TestCase):
         self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}',
                         FAKE_STATE=str(self.root), FAKE_MODE='success',
                         SKYSHIELD_RELEASE_RUNTIME='1', SKYSHIELD_PULL_IDLE_TIMEOUT='2',
+                        SKYSHIELD_DEPLOY_LOG_DIR=str(self.root / 'logs'), SKYSHIELD_PULL_PROGRESS='plain',
                         SKYSHIELD_PULL_ATTEMPTS='1')
 
     def run_runtime(self, mode='success', **settings):
@@ -101,7 +110,30 @@ class DeployPullTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn('No pull output', result.stdout)
         self.assertEqual(self.lines('pulls'), ['application', 'firmware'])
-        self.assertIn('Downloading chunk 5', result.stdout)
+        logs = ''.join(p.read_text() for p in (self.root / 'logs').glob('pull.*/progress'))
+        self.assertIn('Downloading chunk 5', logs)
+
+    def test_plain_output_is_bounded_and_full_download_log_is_retained(self):
+        result = self.run_runtime('burst', SKYSHIELD_PULL_IDLE_TIMEOUT='0')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertLess(len(result.stdout.splitlines()), 18)
+        self.assertNotIn('\x1b', result.stdout)
+        self.assertNotIn('\r', result.stdout)
+        logs = ''.join(p.read_text() for p in (self.root / 'logs').glob('pull.*/progress'))
+        self.assertIn('layer-399 Downloading', logs)
+        self.assertTrue(any('--ansi never --progress plain' in call for call in self.lines('calls')))
+
+    def test_tty_summary_stays_on_one_line_and_keeps_real_layer_bytes(self):
+        result = self.run_runtime('burst', SKYSHIELD_PULL_PROGRESS='tty', SKYSHIELD_PULL_IDLE_TIMEOUT='0', COLUMNS='100')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('\x1b[2K', result.stdout)
+        self.assertIn('10MB/100MB', result.stdout)
+        self.assertLess(result.stdout.count('Downloading'), 4)
+
+    def test_raw_output_can_be_selected_for_diagnostics(self):
+        result = self.run_runtime('burst', SKYSHIELD_PULL_PROGRESS='raw', SKYSHIELD_PULL_IDLE_TIMEOUT='0')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('layer-399 Downloading', result.stdout)
 
     def test_failed_pull_stops_before_starting_services(self):
         result = self.run_runtime('fail', SKYSHIELD_PULL_ATTEMPTS='2')
@@ -171,10 +203,12 @@ class DeployPullTest(unittest.TestCase):
             self.skipTest('published bootstrap image is not available locally')
         result = subprocess.run([
             docker, 'run', '--rm', '-i', '--network', 'none',
+            '--user', f'{os.getuid()}:{os.getgid()}',
             '--mount', f'type=bind,source={self.root},target=/state',
             '--env', 'PATH=/state/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
             '--env', 'FAKE_STATE=/state', '--env', 'FAKE_MODE=stall',
             '--env', 'SKYSHIELD_RELEASE_RUNTIME=1', '--env', 'SKYSHIELD_PULL_IDLE_TIMEOUT=1',
+            '--env', 'SKYSHIELD_DEPLOY_LOG_DIR=/state/logs',
             '--env', 'SKYSHIELD_PULL_ATTEMPTS=2', '--entrypoint', '/bin/sh', image, '-s', '--', 'up',
         ], input=SCRIPT.read_text(), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout)

@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/common/page-header"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ArrowRight, PackageOpen, Settings, RefreshCw } from "@/components/icons"
+import { semanticIcons } from "@/components/icons/semantic-icons"
 import { getStatusToneTextClass } from "@/lib/status-config"
 import { textRole } from "@/lib/typography"
 import { cn } from "@/lib/utils"
@@ -19,10 +20,12 @@ import {
 export default async function ToolsPage() {
   const t = await getTranslations("pages.tools")
   const repeater = await getTranslations("repeater")
+  const notebook = await getTranslations("notebook")
 
   // Feature modules
   const modules = [
     { title: repeater("title"), description: repeater("description"), href: "/tools/repeater/", icon: RefreshCw, status: "available", stats: null },
+    { title: notebook("title"), description: notebook("description"), href: "/tools/notebook/", icon: semanticIcons.action.edit, status: "available", stats: null },
     {
       title: t("wordlists.title"),
       description: t("wordlists.description"),

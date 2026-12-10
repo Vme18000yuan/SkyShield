@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useHttpRepeater } from "../use-http-repeater"
 import type { RepeaterInput, RepeaterResult } from "@/types/http-repeater.types"
+import { newRepeaterDocument } from "@/lib/tool-workspace-documents"
 
 const transport = vi.hoisted(() => ({ send: vi.fn() }))
 vi.mock("@/services/http-repeater.service", () => ({ sendHttpReplay: transport.send }))
@@ -13,6 +14,27 @@ function response(input: RepeaterInput, body = "body"): RepeaterResult {
 
 describe("HTTP Repeater orchestration", () => {
   beforeEach(() => { transport.send.mockReset() })
+  it("saves unsent drafts immediately, restores settings and persists explicit deletion", () => {
+    const save = vi.fn()
+    const initial = newRepeaterDocument()
+    initial.tabs[0].draft.rawRequest = "unfinished pasted request"
+    const { result, unmount } = renderHook(() => useHttpRepeater(initial, save))
+    expect(result.current.active.draft.rawRequest).toBe("unfinished pasted request")
+    expect(transport.send).not.toHaveBeenCalled()
+    act(() => result.current.patch("1", { rawRequest: "latest paste", scheme: "http", verifyTls: false }))
+    expect(save.mock.lastCall?.[0].tabs[0].draft).toMatchObject({ rawRequest: "latest paste", scheme: "http", verifyTls: false })
+    act(() => result.current.add(true))
+    expect(save.mock.lastCall?.[0]).toMatchObject({ activeId: "2", sequence: 2 })
+    act(() => result.current.close("1"))
+    const saved = save.mock.lastCall?.[0]
+    expect(saved.tabs).toHaveLength(1)
+    expect(saved.tabs[0].id).toBe("2")
+    unmount()
+    const restored = renderHook(() => useHttpRepeater(saved, save))
+    expect(restored.result.current.active.draft.rawRequest).toBe("latest paste")
+    expect(restored.result.current.active.history).toEqual([])
+    expect(transport.send).not.toHaveBeenCalled()
+  })
   it("sends only on command, suppresses double clicks and isolates concurrent tab responses", async () => {
     const pending: Array<{ input: RepeaterInput; resolve: (result: RepeaterResult) => void }> = []
     transport.send.mockImplementation((input: RepeaterInput) => new Promise(resolve => pending.push({ input, resolve })))

@@ -482,6 +482,7 @@
   },
   "navigation": {
     "repeater": "HTTP Repeater",
+    "notebook": "Notebook",
     "appName": "Tianqiong",
     "mainFeatures": "Main Features",
     "workspace": "Workspace",
@@ -4292,12 +4293,53 @@
     "loadError": "Error loading subdomain data, please retry",
     "reload": "Reload"
   },
+  "toolWorkspace": {
+    "loading": "Loading saved content…",
+    "saving": "Saving automatically…",
+    "saved": "Saved to your account",
+    "retry": "Retry",
+    "recoveryFailed": "Browser recovery storage is unavailable. Wait for a successful server save before leaving.",
+    "keepLocal": "Keep and sync my changes",
+    "useServer": "Use server version",
+    "replaceTitle": "Replace unsynced changes?",
+    "replaceDescription": "This loads the latest server version and replaces your unsynced changes. Copy anything you need to keep first.",
+    "cancel": "Cancel",
+    "errors": {
+      "load": "Could not load saved content. Please retry.",
+      "save": "Sync failed. Your edits are retained; retry saving.",
+      "conflict": "Another window or device updated this workspace. Choose which version to keep before syncing.",
+      "invalid": "The recovery copy could not be read. Retry or restore from a backup.",
+      "limit": "This workspace exceeds 32 MiB and has not synced. Copy a backup, then reduce its size."
+    }
+  },
+  "notebook": {
+    "title": "Notebook",
+    "description": "Markdown notes saved automatically to your account, with copy, paste and preview.",
+    "notes": "Notes",
+    "newNote": "New note",
+    "untitled": "Untitled note",
+    "noteTitle": "Note title",
+    "content": "Note content",
+    "empty": "No notes yet",
+    "start": "Create a note to start writing. Changes save automatically.",
+    "edit": "Edit",
+    "preview": "Preview",
+    "syntaxHint": "Supports headings, lists, code blocks, tables and task lists. Copy and paste directly.",
+    "placeholder": "# My note\n\nWrite or paste Markdown here…",
+    "copy": "Copy Markdown",
+    "copied": "Copied",
+    "copyFailed": "Copy failed. Select and copy the text manually.",
+    "delete": "Delete note",
+    "deleteTitle": "Delete “{title}”?",
+    "deleteDescription": "This removes the note from your account.",
+    "cancel": "Cancel"
+  },
   "repeater": {
     "title": "HTTP Repeater",
     "description": "Paste an HTTP Raw request and send it. The destination is derived from its request line or Host header.",
     "sessions": "Repeater tabs",
     "tab": "Request {number}",
-    "closeTab": "Close request {number}",
+    "closeTab": "Delete request {number}",
     "newTab": "New tab",
     "duplicateTab": "Duplicate tab",
     "send": "Send",
@@ -4316,7 +4358,7 @@
     "download": "Download Raw",
     "hexHint": "Hex previews the first 64 KiB. Download preserves the raw bytes received.",
     "binary": "The response contains binary or non-UTF-8 data. Raw shows its headers; use Hex or download the original message.",
-    "historyHint": "Ctrl/⌘ + Enter sends. Tabs and history remain only on this page. Each tab keeps up to 10 entries; large responses evict older history first.",
+    "historyHint": "Request drafts and settings save to your account and survive navigation or refresh until you delete the request. Ctrl/⌘ + Enter sends. Send history and responses stay on this page only; each request keeps up to 10 entries, with older large entries removed first.",
     "errors": {
       "request_limit": "The request exceeds 512 KiB.",
       "invalid_request": "Invalid Raw request. Supply Host or an absolute URL and check the request line, header/body separator and Content-Length. One HTTP/1.x or HTTP/2 request is supported.",
@@ -5823,6 +5865,28 @@
     "boundDomains": "Bound domains (one per line)"
   },
   "aiChat": {
+    "files": {
+      "title": "Conversation files",
+      "description": "Browse reports, generated files and uploaded attachments in this conversation. Download the complete original files.",
+      "taskDescription": "Browse files belonging to this conversation's task. The main conversation and task agents share this directory.",
+      "root": "Root",
+      "parent": "Parent directory",
+      "refresh": "Refresh",
+      "running": "The agent is running and files may still be changing. This list refreshes automatically; download files once generation is complete.",
+      "loading": "Loading files…",
+      "loadFailed": "Could not load files. Refresh to try again.",
+      "empty": "No downloadable files in this directory. The agent must save reports to its workspace first.",
+      "name": "File name",
+      "size": "Size",
+      "modified": "Modified",
+      "actions": "Actions",
+      "download": "Download",
+      "downloadFile": "Download {name}",
+      "downloading": "Downloading…",
+      "downloadFailed": "Download failed. Please try again.",
+      "previous": "Previous",
+      "next": "Next"
+    },
     "exploration": {
       "taskPurpose": {
         "label": "Section task",

@@ -1,0 +1,14 @@
+{
+  "repository": "zan8in/afrog",
+  "version": "v3.5.12",
+  "assets": {
+    "amd64": {
+      "name": "afrog_3.5.12_linux_amd64.zip",
+      "sha256": "d706f26b98a4a270660e86c2ff5485082dd2673697fe4183cd9e5d38a701c3da"
+    },
+    "arm64": {
+      "name": "afrog_3.5.12_linux_arm64.zip",
+      "sha256": "414b8541e8293ea38206ff31584176db4a2a52b98a2ae17ee9981446b3d9b29a"
+    }
+  }
+}

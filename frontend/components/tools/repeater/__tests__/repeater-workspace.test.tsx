@@ -3,10 +3,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { RepeaterWorkspace } from "../repeater-workspace"
 import type { RepeaterInput } from "@/types/http-repeater.types"
+import { newRepeaterDocument } from "@/lib/tool-workspace-documents"
 
 const transport = vi.hoisted(() => ({ send: vi.fn(), user: 7 }))
 vi.mock("@/services/http-repeater.service", () => ({ sendHttpReplay: transport.send }))
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ data: { user: { id: transport.user } } }) }))
+vi.mock("@/hooks/use-tool-workspace", () => ({ useToolWorkspace: () => ({ ready: true, document: newRepeaterDocument(), reset: 0, store: { update: vi.fn() } }) }))
 vi.mock("@/components/shared/editors/code-editor", () => ({ CodeEditor: ({ value, onChange, readOnly }: { value: string; onChange: (text: string) => void; readOnly: boolean }) => <textarea aria-label="rawEditor" value={value} onChange={e => onChange(e.target.value)} readOnly={readOnly} /> }))
 
 describe("Repeater workspace", () => {

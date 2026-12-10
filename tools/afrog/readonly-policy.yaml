@@ -1,0 +1,9 @@
+policy:
+  mode: readonly
+  allow:
+    - server.status
+    - observe.findings
+    - observe.evidence
+    - observe.observations
+  destructive: false
+  audit: true

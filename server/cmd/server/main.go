@@ -33,6 +33,9 @@ func main() {
 		}
 		return
 	}
+	if command.kind == serverCommandAfrogConfigure {
+		os.Exit(runAfrogMCPConfigure())
+	}
 	if command.kind == serverCommandWordlistResourceMigration {
 		if code := runWordlistResourceMigrationFromRuntime(); code != 0 {
 			os.Exit(code)

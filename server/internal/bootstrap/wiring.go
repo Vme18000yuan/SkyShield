@@ -145,6 +145,9 @@ import (
 	targetcleanupapp "github.com/yyhuni/lunafox/server/internal/modules/targetcleanup/application"
 	targetcleanupinfra "github.com/yyhuni/lunafox/server/internal/modules/targetcleanup/infrastructure"
 	targetcleanuprepo "github.com/yyhuni/lunafox/server/internal/modules/targetcleanup/repository"
+	toolworkspaceapp "github.com/yyhuni/lunafox/server/internal/modules/toolworkspace/application"
+	toolworkspacehandler "github.com/yyhuni/lunafox/server/internal/modules/toolworkspace/handler"
+	toolworkspacerepo "github.com/yyhuni/lunafox/server/internal/modules/toolworkspace/repository"
 	upgradeapp "github.com/yyhuni/lunafox/server/internal/modules/upgrade/application"
 	upgradedomain "github.com/yyhuni/lunafox/server/internal/modules/upgrade/domain"
 	upgradehandler "github.com/yyhuni/lunafox/server/internal/modules/upgrade/handler"
@@ -156,6 +159,7 @@ import (
 
 type deps struct {
 	httpRepeaterHandler            *repeaterhandler.Handler
+	toolWorkspaceHandler           *toolworkspacehandler.Handler
 	infoGatherHandler              *infogather.Handler
 	aiVulnerabilityService         *aivuln.Service
 	oastService                    *oast.Service
@@ -1093,6 +1097,7 @@ func buildDependencies(infra *infra, cfg *config.Config) (*deps, error) {
 		return nil, fmt.Errorf("AI conversation traffic authorization is unavailable")
 	}
 	aiWorkbenchHandler := aiworkbenchhandler.NewConversationHandler(aiWorkbench, aiSideQuestions)
+	aiWorkbenchHandler.SetWorkspaceFiles(aiworkbenchapp.NewWorkspaceFilesFacade(aiworkbenchwiring.NewAIWorkbenchChatAttachmentStoreAdapter(infra.db), aiworkbenchinfra.NewChatFileStorage(aiRoot)))
 	aiResourceCleanup := &aiworkbenchapp.ResourceDeletionService{Store: aiworkbenchwiring.NewResourceDeletionStore(infra.db), Files: aiworkbenchinfra.ResourceArtifacts{Root: aiRoot, FirmwareRoot: os.Getenv("SKYSHIELD_FIRMWARE_DATA_DIR")}, Busy: func(item aiworkbenchapp.DeletionReceipt) bool {
 		if item.TaskID > 0 {
 			return aiTaskRuntime.TaskStorageInUse(item.TaskID)
@@ -1124,6 +1129,7 @@ func buildDependencies(infra *infra, cfg *config.Config) (*deps, error) {
 		assetMonitor:                   assetMonitor,
 		spaceSearchHandlers:            spaceSearchHandlers,
 		httpRepeaterHandler:            repeaterhandler.New(httpRepeater),
+		toolWorkspaceHandler:           toolworkspacehandler.New(toolworkspaceapp.NewService(toolworkspacerepo.NewStore(infra.db))),
 		assetRegistryHandler:           assetregistryhandler.NewAssetEntityHandler(assetRegistryFacade),
 		assetRegistrationHandler:       assetregistryhandler.NewAssetRegistrationHandler(assetRegistrationFacade),
 		assetRegistryBackfill:          assetregistryapp.NewBackfillController(assetRegistryStore),

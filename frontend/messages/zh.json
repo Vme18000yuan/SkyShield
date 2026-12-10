@@ -482,6 +482,7 @@
   },
   "navigation": {
     "repeater": "数据包重放",
+    "notebook": "记事本",
     "appName": "天穹",
     "mainFeatures": "主要功能",
     "workspace": "工作台",
@@ -4292,12 +4293,53 @@
     "loadError": "加载域名数据时出现错误，请重试",
     "reload": "重新加载"
   },
+  "toolWorkspace": {
+    "loading": "正在读取已保存的内容…",
+    "saving": "自动保存中…",
+    "saved": "已保存到当前账号",
+    "retry": "重试",
+    "recoveryFailed": "浏览器暂存不可用，请等待服务器保存成功后离开。",
+    "keepLocal": "保留当前内容并同步",
+    "useServer": "使用服务器版本",
+    "replaceTitle": "替换当前未同步的内容？",
+    "replaceDescription": "将载入服务器上的最新版本，当前尚未同步的修改会被替换。请先复制需要保留的内容。",
+    "cancel": "取消",
+    "errors": {
+      "load": "无法读取服务器上的内容，请重试。",
+      "save": "同步失败，编辑内容仍然保留，请重试保存。",
+      "conflict": "其他窗口或设备已更新内容。请先选择要保留的版本，避免互相覆盖。",
+      "invalid": "暂存内容无法读取，请重试或从已有备份恢复。",
+      "limit": "当前工作区超过 32 MiB，尚未同步。请先复制备份，再缩减内容。"
+    }
+  },
+  "notebook": {
+    "title": "记事本",
+    "description": "按账号自动保存 Markdown 笔记，支持复制粘贴与预览。",
+    "notes": "笔记列表",
+    "newNote": "新建笔记",
+    "untitled": "未命名笔记",
+    "noteTitle": "笔记标题",
+    "content": "笔记内容",
+    "empty": "暂无笔记",
+    "start": "新建一篇笔记开始记录，内容会自动保存。",
+    "edit": "编辑",
+    "preview": "预览",
+    "syntaxHint": "支持标题、列表、代码块、表格和任务清单；可直接复制粘贴。",
+    "placeholder": "# 我的笔记\n\n在这里输入或粘贴 Markdown 内容…",
+    "copy": "复制 Markdown",
+    "copied": "已复制",
+    "copyFailed": "复制失败，请手动选择内容复制。",
+    "delete": "删除笔记",
+    "deleteTitle": "删除笔记「{title}」？",
+    "deleteDescription": "删除后该笔记会从当前账号移除。",
+    "cancel": "取消"
+  },
   "repeater": {
     "title": "数据包重放",
     "description": "填写 HTTP Raw 请求即可重放，目标从请求行或 Host 自动解析。",
     "sessions": "重放标签",
     "tab": "请求 {number}",
-    "closeTab": "关闭请求 {number}",
+    "closeTab": "删除请求 {number}",
     "newTab": "新建标签",
     "duplicateTab": "复制标签",
     "send": "发送",
@@ -4316,7 +4358,7 @@
     "download": "下载 Raw",
     "hexHint": "Hex 预览最多显示前 64 KiB；下载保留已接收的原始字节。",
     "binary": "响应包含二进制或非 UTF-8 数据，Raw 仅展示报文头；可切换 Hex 或下载原始数据包。",
-    "historyHint": "Ctrl/⌘ + Enter 发送。标签和历史仅保留在当前页面；每个标签最多 10 条，大报文会优先淘汰旧历史。",
+    "historyHint": "请求草稿和设置自动保存到当前账号，切换页面或刷新后保留，删除请求时移除。Ctrl/⌘ + Enter 发送。发送历史和响应仅保留在当前页面，每个请求最多 10 条，大报文会优先淘汰旧历史。",
     "errors": {
       "request_limit": "请求超过 512 KiB，无法发送。",
       "invalid_request": "Raw 请求格式无效。请提供 Host 或完整 URL，并检查请求行、Header/Body 空行和 Content-Length；支持单条 HTTP/1.x 或 HTTP/2 请求。",
@@ -5823,6 +5865,28 @@
     "boundDomains": "关联域名（每行一个）"
   },
   "aiChat": {
+    "files": {
+      "title": "会话文件",
+      "description": "浏览当前对话目录中的报告、生成文件和上传附件，直接下载完整文件。",
+      "taskDescription": "浏览此对话所属任务的文件；主对话和任务中的 Agent 共用该目录。",
+      "root": "根目录",
+      "parent": "上级目录",
+      "refresh": "刷新",
+      "running": "Agent 正在运行，文件可能仍在写入。列表会自动刷新，建议生成完成后下载。",
+      "loading": "正在读取文件…",
+      "loadFailed": "文件列表读取失败，请刷新重试。",
+      "empty": "当前目录暂无可下载文件。报告需要先由 Agent 保存到会话目录中。",
+      "name": "文件名",
+      "size": "大小",
+      "modified": "修改时间",
+      "actions": "操作",
+      "download": "下载",
+      "downloadFile": "下载 {name}",
+      "downloading": "下载中…",
+      "downloadFailed": "文件下载失败，请重试。",
+      "previous": "上一页",
+      "next": "下一页"
+    },
     "exploration": {
       "taskPurpose": {
         "label": "本段任务",

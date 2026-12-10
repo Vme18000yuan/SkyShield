@@ -615,6 +615,7 @@ const protectedRouteIds = [
   "route_settings_ai_runtime",
   "route_settings_http_proxy",
   "route_tools_repeater",
+  "route_tools_notebook",
   "route_vulnerabilities_id",
   "route_organizations_id",
   "route_scan_history_id_directories",

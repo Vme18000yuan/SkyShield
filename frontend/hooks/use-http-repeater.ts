@@ -4,6 +4,7 @@ import * as React from "react"
 import { sendHttpReplay } from "@/services/http-repeater.service"
 import { replayValidationReason } from "@/services/http-repeater-target"
 import type { RepeaterDraft, RepeaterResult } from "@/types/http-repeater.types"
+import type { RepeaterDocument } from "@/lib/tool-workspace-documents"
 
 export interface ReplayHistory { id: string; at: number; draft: RepeaterDraft; result?: RepeaterResult; error?: string }
 export interface ReplayTab { id: string; number: number; draft: RepeaterDraft; history: ReplayHistory[]; selected: string | null; pending: boolean; error?: string }
@@ -30,10 +31,30 @@ function trimHistory(tabs: ReplayTab[]): ReplayTab[] {
   return next
 }
 
-export function useHttpRepeater() {
-  const [tabs, setTabs] = React.useState<ReplayTab[]>(() => [makeTab(1)])
-  const [activeId, setActiveId] = React.useState("1")
-  const sequence = React.useRef(1)
+export function useHttpRepeater(initial?: RepeaterDocument, onSave?: (document: RepeaterDocument) => void) {
+  const [tabs, renderTabs] = React.useState<ReplayTab[]>(() => initial ? initial.tabs.map(tab => ({ ...tab, history: [], selected: null, pending: false })) : [makeTab(1)])
+  const [activeId, renderActiveId] = React.useState(initial?.activeId ?? "1")
+  const sequence = React.useRef(initial?.sequence ?? 1)
+  const current = React.useRef({ tabs, activeId })
+  const save = React.useRef(onSave)
+  save.current = onSave
+  function persist() {
+    save.current?.({ version: 1, sequence: sequence.current, activeId: current.current.activeId, tabs: current.current.tabs.map(({ id, number, draft }) => ({ id, number, draft })) })
+  }
+  function setTabs(update: ReplayTab[] | ((tabs: ReplayTab[]) => ReplayTab[])) {
+    const next = typeof update === "function" ? update(current.current.tabs) : update
+    current.current.tabs = next
+    // Closing the active tab must not temporarily persist an invalid selection.
+    if (!next.some(tab => tab.id === current.current.activeId)) { current.current.activeId = next[0].id; renderActiveId(next[0].id) }
+    renderTabs(next)
+    persist()
+  }
+  function setActiveId(id: string) {
+    if (!current.current.tabs.some(tab => tab.id === id)) return
+    current.current.activeId = id
+    renderActiveId(id)
+    persist()
+  }
   const running = React.useRef(new Map<string, AbortController>())
   const mounted = React.useRef(true)
   React.useEffect(() => {

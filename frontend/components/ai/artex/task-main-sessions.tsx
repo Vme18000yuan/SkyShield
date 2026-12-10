@@ -9,6 +9,7 @@ import { Paperclip, X } from "lucide-react"
 import { MentionTextarea } from "@/components/ai/artex/mention-textarea"
 import { Transcript } from "@/components/ai/artex/transcript"
 import { SideQuestionButton, SideQuestionWorkspace } from "@/components/ai/artex/side-question-workspace"
+import { ConversationFiles } from "@/components/ai/conversation-files"
 import { useSideQuestions } from "@/hooks/artex/use-side-questions"
 import { useAuth } from "@/hooks/use-auth"
 import { Textarea } from "@/components/ui/textarea"
@@ -20,11 +21,11 @@ import type { AITaskStatus } from "@/types/ai-task.types"
 
 type Session = { seq: number; createdAt: string | null }
 
-export function TaskMainSessions({ taskId, sourceOnly = false }: { taskId: string; status: AITaskStatus; sourceOnly?: boolean }) {
+export function TaskMainSessions({ taskId, status, sourceOnly = false }: { taskId: string; status: AITaskStatus; sourceOnly?: boolean }) {
   const user = useAuth().data?.user?.id
-  return <TaskMainSessionsInner key={`${user ?? "anonymous"}:${taskId}`} taskId={taskId} sourceOnly={sourceOnly} />
+  return <TaskMainSessionsInner key={`${user ?? "anonymous"}:${taskId}`} taskId={taskId} status={status} sourceOnly={sourceOnly} />
 }
-function TaskMainSessionsInner({ taskId, sourceOnly }: { taskId: string; sourceOnly: boolean }) {
+function TaskMainSessionsInner({ taskId, status, sourceOnly }: { taskId: string; status: AITaskStatus; sourceOnly: boolean }) {
   const t = useTranslations("aiTasks")
   const user = useAuth().data?.user?.id
   const cache = useQueryClient()
@@ -70,6 +71,7 @@ function TaskMainSessionsInner({ taskId, sourceOnly }: { taskId: string; sourceO
       </select>
       <Button size="sm" variant="outline" disabled={create.isPending || send.isPending} onClick={() => create.mutate()}>{t("newMainSession")}</Button>
       <SideQuestionButton side={side} />
+      <ConversationFiles scope="task" scopeId={taskId} running={running || status === "running"} />
     </div>
     {(sessions.isError || messages.isError) && <p role="alert" className="text-sm text-destructive">{t("mainSessionError")}</p>}
     <div className="flex max-h-100 min-h-24 flex-col gap-2 overflow-y-auto rounded-md border bg-card p-3">

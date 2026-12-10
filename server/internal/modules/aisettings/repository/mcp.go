@@ -110,7 +110,20 @@ func (s *MCPStore) SaveMCP(ctx context.Context, user int, item settings.MCPServe
 				return err
 			}
 		} else {
-			result := tx.Exec(`UPDATE ai_mcp_server SET name=?,endpoint=?,enabled=?,insecure=?,encrypted_headers=CASE WHEN ? THEN NULL ELSE COALESCE(?,encrypted_headers) END,encrypted_env=CASE WHEN ? THEN ? ELSE encrypted_env END,transport=?,command=?,args=?::jsonb,tools_cache=CASE WHEN transport<>? OR command<>? OR args<>?::jsonb OR endpoint<>? OR insecure<>? OR ? THEN '[]'::jsonb ELSE tools_cache END,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=?`, item.Name, item.Endpoint, item.Enabled, item.Insecure, clearHeaders, item.EncryptedHeaders, item.ReplaceEnv, item.EncryptedEnv, item.Transport, item.Command, string(args), item.Transport, item.Command, string(args), item.Endpoint, item.Insecure, item.ReplaceEnv || clearHeaders || len(item.EncryptedHeaders) > 0, assets.DefaultTenantID, item.ID)
+			// Named bindings keep encrypted []byte values scalar inside COALESCE.
+			result := tx.Exec(`UPDATE ai_mcp_server SET
+name=@name,endpoint=@endpoint,enabled=@enabled,insecure=@insecure,
+encrypted_headers=CASE WHEN @clear_headers THEN NULL ELSE COALESCE(@headers,encrypted_headers) END,
+encrypted_env=CASE WHEN @replace_env THEN @env ELSE encrypted_env END,
+transport=@transport,command=@command,args=CAST(@args AS jsonb),
+tools_cache=CASE WHEN transport<>@transport OR command<>@command OR args<>CAST(@args AS jsonb) OR endpoint<>@endpoint OR insecure<>@insecure OR @reset_tools THEN '[]'::jsonb ELSE tools_cache END,
+updated_at=CURRENT_TIMESTAMP WHERE tenant_id=@tenant_id AND id=@id`,
+				sql.Named("name", item.Name), sql.Named("endpoint", item.Endpoint), sql.Named("enabled", item.Enabled), sql.Named("insecure", item.Insecure),
+				sql.Named("clear_headers", clearHeaders), sql.Named("headers", item.EncryptedHeaders),
+				sql.Named("replace_env", item.ReplaceEnv), sql.Named("env", item.EncryptedEnv),
+				sql.Named("transport", item.Transport), sql.Named("command", item.Command), sql.Named("args", string(args)),
+				sql.Named("reset_tools", item.ReplaceEnv || clearHeaders || len(item.EncryptedHeaders) > 0),
+				sql.Named("tenant_id", assets.DefaultTenantID), sql.Named("id", item.ID))
 			if result.Error != nil {
 				return result.Error
 			}
@@ -253,7 +266,10 @@ func (s *MCPStore) SeedMCPDefaults(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, item := range []struct{ name, transport, command, args string }{{"browser", "stdio", "npx", `["@playwright/mcp","--headless"]`}} {
+		for _, item := range []struct{ name, transport, command, args, endpoint string }{
+			{"browser", "stdio", "npx", `["@playwright/mcp","--headless"]`, ""},
+			{"afrog_readonly", "http", "", `[]`, "http://127.0.0.1:16870/mcp"},
+		} {
 			flag := "mcp_default_v1/" + item.name
 			var done bool
 			if err = tx.Raw(`SELECT EXISTS(SELECT 1 FROM ai_runtime_seed WHERE tenant_id=? AND seed_key=?)`, assets.DefaultTenantID, flag).Scan(&done).Error; err != nil {
@@ -262,7 +278,7 @@ func (s *MCPStore) SeedMCPDefaults(ctx context.Context) error {
 			if done {
 				continue
 			}
-			if err = tx.Exec(`INSERT INTO ai_mcp_server(id,tenant_id,name,endpoint,enabled,created_by,transport,command,args) VALUES(?,?,?,'',FALSE,?,?,?,?::jsonb) ON CONFLICT(tenant_id,name) DO NOTHING`, uuid.NewString(), assets.DefaultTenantID, item.name, admin, item.transport, item.command, item.args).Error; err != nil {
+			if err = tx.Exec(`INSERT INTO ai_mcp_server(id,tenant_id,name,endpoint,enabled,created_by,transport,command,args) VALUES(?,?,?,?,FALSE,?,?,?,?::jsonb) ON CONFLICT(tenant_id,name) DO NOTHING`, uuid.NewString(), assets.DefaultTenantID, item.name, item.endpoint, admin, item.transport, item.command, item.args).Error; err != nil {
 				return err
 			}
 			if err = tx.Exec(`INSERT INTO ai_runtime_seed(tenant_id,seed_key) VALUES(?,?) ON CONFLICT DO NOTHING`, assets.DefaultTenantID, flag).Error; err != nil {

@@ -218,6 +218,9 @@ for line in sys.stdin:
 	if seen["browser"].Transport != "stdio" || seen["browser"].Command != "npx" || seen["browser"].Enabled {
 		t.Fatalf("native default MCP settings: %+v", seen)
 	}
+	if item := seen["afrog_readonly"]; item.Transport != "http" || item.Endpoint != "http://127.0.0.1:16870/mcp" || item.Enabled || item.HasHeaders || len(item.Agents) != 0 {
+		t.Fatalf("afrog default must remain disabled and unbound: %+v", item)
+	}
 }
 
 // Exercise an administrator-configured executable and script outside the

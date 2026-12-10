@@ -29,6 +29,8 @@ func WorkbenchConversationName(id int64) string { return fmt.Sprintf("workbenchC
 
 func AIScheduleName(id int64) string { return fmt.Sprintf("aiSchedules/%d", id) }
 
+func ToolWorkspaceName(kind string) string { return "toolWorkspaces/" + kind }
+
 func AIAgentSettingName(key string) string { return "aiAgentSettings/" + key }
 
 func AIToolSettingName(agent, tool string) string { return "aiToolSettings/" + agent + "/" + tool }

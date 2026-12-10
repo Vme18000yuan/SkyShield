@@ -24,6 +24,7 @@ import (
 	securityrouter "github.com/yyhuni/lunafox/server/internal/modules/security/router"
 	spacesearchrouter "github.com/yyhuni/lunafox/server/internal/modules/spacesearch/router"
 	systemrouter "github.com/yyhuni/lunafox/server/internal/modules/system/router"
+	toolworkspacerouter "github.com/yyhuni/lunafox/server/internal/modules/toolworkspace/router"
 	upgraderouter "github.com/yyhuni/lunafox/server/internal/modules/upgrade/router"
 	workbenchrouter "github.com/yyhuni/lunafox/server/internal/modules/workbench/router"
 	"github.com/yyhuni/lunafox/server/internal/productupdate"
@@ -58,6 +59,9 @@ func registerRoutes(engine *gin.Engine, d *deps, jwtMiddleware gin.HandlerFunc) 
 	}
 	if d.httpRepeaterHandler != nil {
 		repeaterrouter.Register(protected, d.httpRepeaterHandler)
+	}
+	if d.toolWorkspaceHandler != nil {
+		toolworkspacerouter.Register(protected, d.toolWorkspaceHandler)
 	}
 	if d.aiVulnerabilityService != nil {
 		d.aiVulnerabilityService.RegisterRoutes(protected)
