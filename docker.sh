@@ -156,7 +156,11 @@ case "${1:-start}" in
     # Reject occupied host ports before downloading or building application images.
     python3 "$project_dir/scripts/deployment-network.py" preflight --root "$project_dir"
     if [[ "$action" == "pull" ]]; then
-      "${compose[@]}" pull
+      if [[ "${SKYSHIELD_UPDATER_CHILD:-}" == 1 && "${SKYSHIELD_UPDATER_IMAGES_READY:-}" == 1 ]]; then
+        printf '升级所需镜像已在停机前准备完成，使用本机缓存启动。\n'
+      else
+        "${compose[@]}" pull
+      fi
       if [[ -n "$network_override" ]]; then
         helper_image="$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["network-helper"]["image"])')"
         if ! docker run --rm --network none --pull never --entrypoint /usr/local/bin/skyshield-network-helper "$helper_image" --help >/dev/null 2>&1; then

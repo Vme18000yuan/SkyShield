@@ -4,10 +4,14 @@ set -eu
 # This file is both the standalone host launcher and the release runtime.
 # Send it to the bootstrap image so updates also work with an existing image.
 if [ "${SKYSHIELD_RELEASE_RUNTIME:-0}" != 1 ]; then
-  image="${SKYSHIELD_BOOTSTRAP_IMAGE:-docker.io/solder110/skyshield-bootstrap:v0.1.2}"
+  image="${SKYSHIELD_BOOTSTRAP_IMAGE:-docker.io/solder110/skyshield-bootstrap:v0.1.3}"
   progress="${SKYSHIELD_PULL_PROGRESS:-auto}"
   if [ "$progress" = auto ]; then
     if [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then progress=tty; else progress=plain; fi
+  fi
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    printf 'Downloading deployment helper; cached layers will be reused.\n' >&2
+    if [ "$progress" = raw ]; then docker pull "$image"; else docker pull --quiet "$image"; fi
   fi
   if [ "$#" -eq 0 ]; then set -- up; fi
   exec docker run --rm --interactive \
@@ -19,7 +23,7 @@ if [ "${SKYSHIELD_RELEASE_RUNTIME:-0}" != 1 ]; then
     --env SKYSHIELD_HTTP_PROXY="${SKYSHIELD_HTTP_PROXY:-}" \
     --env SKYSHIELD_HTTPS_PROXY="${SKYSHIELD_HTTPS_PROXY:-}" \
     --env OAST_PUBLIC_URL="${OAST_PUBLIC_URL:-}" \
-    --env SKYSHIELD_IMAGE_TAG="${SKYSHIELD_IMAGE_TAG:-v0.1.2}" \
+    --env SKYSHIELD_IMAGE_TAG="${SKYSHIELD_IMAGE_TAG:-v0.1.3}" \
     --env SKYSHIELD_PULL_IDLE_TIMEOUT="${SKYSHIELD_PULL_IDLE_TIMEOUT:-300}" \
     --env SKYSHIELD_PULL_ATTEMPTS="${SKYSHIELD_PULL_ATTEMPTS:-3}" \
     --env SKYSHIELD_PULL_PROGRESS="$progress" \
@@ -170,7 +174,7 @@ case "$action" in
       exit 2
     fi
     architecture=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}' </dev/null)
-    [ "$architecture" = linux/amd64 ] || { echo 'v0.1.2 requires a Linux amd64 Docker daemon.' >&2; exit 1; }
+    [ "$architecture" = linux/amd64 ] || { echo 'v0.1.3 requires a Linux amd64 Docker daemon.' >&2; exit 1; }
     major=$(docker version --format '{{.Server.Version}}' </dev/null)
     major=${major%%.*}
     case "$major" in ''|*[!0-9]*) echo 'Could not determine the Docker Engine version.' >&2; exit 1 ;; esac
@@ -189,7 +193,7 @@ case "$action" in
     # The disposable firmware worker is large and is not a resident service.
     pull_with_retry 'firmware worker image' --profile tools pull firmware-worker
     compose up -d --no-build --wait --wait-timeout 900
-    printf 'SkyShield %s is ready: https://%s:%s\n' "${SKYSHIELD_IMAGE_TAG:-v0.1.2}" "${PUBLIC_HOST:-localhost}" "${PUBLIC_PORT:-8443}"
+    printf 'SkyShield %s is ready: https://%s:%s\n' "${SKYSHIELD_IMAGE_TAG:-v0.1.3}" "${PUBLIC_HOST:-localhost}" "${PUBLIC_PORT:-8443}"
     ;;
   status) compose ps ;;
   logs) compose logs --tail 100 "$@" ;;

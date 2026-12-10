@@ -20,13 +20,13 @@ The default URL is `http://127.0.0.1:3000`. Use `./local.sh status` and `./local
 
 ## Docker deployment
 
-The v0.1.2 release supports **Linux amd64 with Docker Engine 28 or newer**. Docker is the only host dependency; Compose, initialization tools, dictionaries and security tools are supplied by images.
+The v0.1.3 release supports **Linux amd64 with Docker Engine 28 or newer**. Docker is the only host dependency; Compose, initialization tools, dictionaries and security tools are supplied by images.
 
 ```bash
 docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock \
   -e PUBLIC_HOST=YOUR_SERVER_IP -e PUBLIC_PORT=8443 \
   --entrypoint /usr/local/bin/skyshield-release \
-  solder110/skyshield-bootstrap:v0.1.2 up
+  solder110/skyshield-bootstrap:v0.1.3 up
 ```
 
 Alternatively, download `deploy.sh` from the Release and run `PUBLIC_HOST=YOUR_SERVER_IP sh deploy.sh`. Use `status`, `logs server`, `stop` and `start` as script arguments. Open `https://YOUR_SERVER_IP:8443` (self-signed certificate). A fresh installation uses `admin` / `admin`; change the password after login.
@@ -80,11 +80,13 @@ This integration only reads existing findings, evidence, observations and status
 it does not expose autonomous scans or PoC execution. See the
 [afrog integration guide](docs/20-afrog接入与更新.md).
 
-Run `./update.sh` from the project directory on the deployment host to install
-the latest official GitHub release. The script confirms the upgrade, backs up
-the database and configuration, and verifies the new services. For deployment
-modes, first use on older deployments, and recovery, see the
-[system update guide](docs/16-系统更新.md).
+For source Docker and native deployments, run `./update.sh --mode docker` or
+`./update.sh --mode local` in the original checkout. Portable installations made
+with `deploy.sh` can download the latest `update.sh` release asset and run
+`sh update.sh --mode docker`; host Git and Python are not required. Docker updates
+prepare images before stopping applications and reuse cached immutable images.
+See the [system update guide](docs/16-系统更新.md) for backups, retained settings
+and recovery instructions.
 
 ## Source and licenses
 

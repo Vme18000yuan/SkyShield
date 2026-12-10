@@ -14,6 +14,8 @@ FAKE_DOCKER = r'''#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$FAKE_STATE/calls"
 case "$1" in
+  image) [ "${FAKE_IMAGE_MISSING:-0}" != 1 ] ;;
+  pull) printf '%s\n' "$*" >> "$FAKE_STATE/helper-pull" ;;
   run)
     cat > "$FAKE_STATE/launcher-script"
     ;;
@@ -167,11 +169,17 @@ class DeployPullTest(unittest.TestCase):
                                 text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / 'launcher-script').read_text(), standalone.read_text())
-        call = self.lines('calls')[0]
+        call = next(line for line in self.lines('calls') if line.startswith('run '))
         self.assertIn('SKYSHIELD_PULL_IDLE_TIMEOUT=123', call)
         self.assertIn('SKYSHIELD_PULL_ATTEMPTS=4', call)
         self.assertIn('--entrypoint /bin/sh', call)
         self.assertTrue(call.endswith(' -s -- status'), call)
+
+    def test_first_helper_download_suppresses_layer_redraw(self):
+        env = dict(self.env, SKYSHIELD_RELEASE_RUNTIME='0', FAKE_IMAGE_MISSING='1')
+        result = subprocess.run(['/bin/sh', str(SCRIPT), 'status'], env=env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.lines('helper-pull')[0].startswith('pull --quiet '))
 
     def test_termination_stops_the_active_pull(self):
         env = dict(self.env, FAKE_MODE='stall', SKYSHIELD_PULL_IDLE_TIMEOUT='30')

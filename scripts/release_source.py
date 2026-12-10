@@ -1,8 +1,10 @@
 """Read official SkyShield releases and their matching Docker Hub images."""
 
 import hashlib
+import http.client
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,8 +37,18 @@ def fetch(url, *, accept, token=None, redirect_host=None):
         request.add_unredirected_header("Authorization", "Bearer " + token)
     limit = 4 * 1024 * 1024
     opener = urllib.request.build_opener(HTTPSRedirect(redirect_host))
-    with opener.open(request, timeout=25) as response:
-        data = response.read(limit + 1)
+    for attempt in range(3):
+        try:
+            with opener.open(request, timeout=25) as response:
+                data = response.read(limit + 1)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+        except (OSError, http.client.HTTPException):
+            if attempt == 2:
+                raise
+        time.sleep(attempt + 1)
     if len(data) > limit:
         raise RuntimeError("发布元数据过大。")
     return data
@@ -49,7 +61,7 @@ def latest_release_tag():
         if error.code == 404:
             raise RuntimeError("GitHub 尚未发布 SkyShield 正式版本。") from error
         raise RuntimeError(f"GitHub 发布接口返回 HTTP {error.code}，请稍后重试。") from error
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise RuntimeError("无法读取 GitHub 发布信息，请检查部署机网络和代理。") from error
     if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
         raise RuntimeError("GitHub 未返回有效的正式版本。")
@@ -94,7 +106,7 @@ def published_image(name, revision):
         if error.code == 404:
             raise RuntimeError(f"Docker Hub 尚未提供配套镜像 {repository}:{tag}。请等镜像发布后重试。") from error
         raise RuntimeError(f"读取 Docker Hub 镜像 {repository}:{tag} 失败（HTTP {error.code}）。") from error
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException) as error:
         raise RuntimeError(f"无法读取或解析 Docker Hub 镜像 {repository}:{tag} 的元数据。") from error
     if (config.get("os"), config.get("architecture")) != ("linux", "amd64") or image_revision != revision:
         raise RuntimeError(f"{repository}:{tag} 的平台或源码提交与正式版本不匹配。")

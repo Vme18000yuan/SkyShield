@@ -95,7 +95,7 @@ Ubuntu 本地部署需安装 Go 1.26.10、Node.js 22、pnpm、Python 3、Postgre
 
 ## Docker 一键部署
 
-v0.1.2 支持 **Linux amd64、Docker Engine 28 或更新版本**。全新机器只需 Docker；Compose、证书生成、数据库初始化、默认字典和工具均由镜像提供，不需要本机 Go、Node、Python 或 OpenSSL。
+v0.1.3 支持 **Linux amd64、Docker Engine 28 或更新版本**。全新机器只需 Docker；Compose、证书生成、数据库初始化、默认字典和工具均由镜像提供，不需要本机 Go、Node、Python 或 OpenSSL。
 
 使用本仓库最新的 [deploy.sh](https://raw.githubusercontent.com/Vme18000yuan/SkyShield/main/deploy.sh)（替换服务器 IP）；单独下载该脚本即可，无需下载源码：
 
@@ -118,18 +118,18 @@ SKYSHIELD_PULL_IDLE_TIMEOUT=600 SKYSHIELD_PULL_ATTEMPTS=4 PUBLIC_HOST=服务器I
 
 镜像下载使用 **Docker daemon 的网络和代理设置**；`SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 配置的是应用容器的代理，不能代替 daemon 代理。可参阅 [Docker daemon 代理配置](https://docs.docker.com/engine/daemon/proxy/)。若多次重试仍失败，请检查 daemon 到 Docker Hub 及其镜像下载节点的连接。
 
-v0.1.2 的 bootstrap 镜像已包含上述重试逻辑，也可直接运行镜像部署：
+v0.1.3 的 bootstrap 镜像已包含上述重试逻辑，也可直接运行镜像部署：
 
 ```bash
 docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock \
   -e PUBLIC_HOST=服务器IP -e PUBLIC_PORT=8443 \
   --entrypoint /usr/local/bin/skyshield-release \
-  solder110/skyshield-bootstrap:v0.1.2 up
+  solder110/skyshield-bootstrap:v0.1.3 up
 ```
 
 访问 `https://服务器IP:8443`，首次使用自签名证书。数据库、JWT、AI 加密密钥在新机器首次启动时随机生成，存入 `tianqiong_secrets` 数据卷；模型、FOFA/Hunter/Shodan 等 API Key 需在界面重新配置。发布镜像不包含开发机配置或业务数据。
 
-五个应用镜像为 `solder110/skyshield-{server,frontend,bootstrap,nginx,firmware-worker}:v0.1.2`。8 个扫描引擎使用公开的 `solder110/skyshield-engine-*` 镜像，按 digest 固定并验证 GitHub OIDC 签名；闭源 Agent 仍从其上游仓库直接拉取。当前完整应用发布仅验证 Linux amd64。
+五个应用镜像为 `solder110/skyshield-{server,frontend,bootstrap,nginx,firmware-worker}:v0.1.3`。8 个扫描引擎使用公开的 `solder110/skyshield-engine-*` 镜像，按 digest 固定并验证 GitHub OIDC 签名；闭源 Agent 仍从其上游仓库直接拉取。当前完整应用发布仅验证 Linux amd64。
 
 `compose.release.yaml` 使用 Docker 网桥和命名数据卷，仅 Docker socket 需要宿主挂载。配置代理可在系统设置完成；宿主的 VPN/DNS/PAC 不会作为镜像配置复制到新机器。需要旧版宿主网络适配或从源码构建时，继续使用 `./docker.sh`。已有本地/源码部署应先备份并手动迁移密钥与数据，不要直接覆盖。[部署与迁移说明](docs/15-Docker一键部署.md)
 
@@ -147,9 +147,11 @@ python3 scripts/test_server_image_tools.py solder110/skyshield-server:latest
 
 ## 系统更新
 
-在部署主机的项目目录运行 `./update.sh` 安装 GitHub 最新正式发布。脚本会识别本地或 Docker 部署，
-确认后备份数据库与配置、安装版本并验证服务。同一目录存在两种部署时，附加 `--mode local` 或
-`--mode docker`。[系统更新说明](docs/16-系统更新.md)
+源码 Docker 和本地编译部署，在原项目目录运行 `./update.sh --mode docker` 或
+`./update.sh --mode local`。通过 `deploy.sh` 安装的便携 Docker 部署，可单独下载最新版
+`update.sh` 后运行 `sh update.sh --mode docker`，不需要在宿主机克隆源码或安装 Python。
+更新前备份数据库与密钥，Docker 镜像准备完成后再切换服务；已有相同摘要的镜像直接复用。
+[系统更新说明](docs/16-系统更新.md)包含下载命令、配置保留范围和恢复步骤。
 
 ## 来源与许可
 

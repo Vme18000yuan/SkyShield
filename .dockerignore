@@ -46,6 +46,9 @@
 !scripts/install-intranet-tools.py
 !scripts/tianqiong-volume-preflight.sh
 !scripts/afrog-manager.py
+!scripts/system-update.py
+!scripts/portable-update.py
+!scripts/release_source.py
 !scripts/intranet-fscan/
 !scripts/intranet-fscan/**
 !scripts/intranet-impacket/

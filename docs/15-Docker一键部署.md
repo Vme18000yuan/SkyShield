@@ -4,21 +4,21 @@
 
 部署环境为 **Ubuntu amd64**，建议配置 **4 核 CPU、16 GB 内存、250 GB 存储**。磁盘用于容器镜像、数据库、固件样本、证据和备份；应根据并发任务与数据保留量扩容。
 
-## v0.1.2 便携镜像部署（全新机器）
+## v0.1.3 便携镜像部署（全新机器）
 
 只需 Ubuntu amd64 上的 Docker Engine 28+，无需安装 Compose 插件、Python、OpenSSL 或宿主扫描工具。镜像内的部署器使用 `compose.release.yaml`；运行命令见 [README](../README.md#docker-一键部署)。需要可访问 Docker Hub 和 Sigstore 信任服务。受限网络可为 Docker daemon 配置镜像代理，并通过 `SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 指定容器可达的应用代理地址；不要使用指向宿主回环的 127.0.0.1。代理凭据仅在部署时传入，不写入镜像。默认 HTTPS 8443，反连监听 8899；初始管理员 admin/admin，首次登录后修改。固件 Worker 镜像约 6 GB，首次拉取和后续分析均需预留磁盘空间。
 
 持久数据使用 Docker 命名卷；`tianqiong_secrets` 保存首次启动生成的数据库/JWT/AI 密钥，`tianqiong_firmware_data` 保存固件和产物，`lunafox_data` 保存字典及 AI 文件。备份必须包含数据库和这些卷。重启不重新生成密钥。API Key 仅通过运行时界面配置。
 
-`deploy.sh` 从 shell 环境读取 `PUBLIC_HOST`、`PUBLIC_PORT`、`OAST_PUBLIC_URL` 和 `SKYSHIELD_IMAGE_TAG`，不读取宿主 `.env`。默认标签为 v0.1.2。部署命令会拉取五个应用镜像，初始化时下载并校验八个扫描引擎的元数据，扫描时按需拉取引擎运行镜像。BloodHound 是可选外部服务，需要使用者配置自己的实例及凭据；不携带开发机的 BloodHound 数据。
+`deploy.sh` 从 shell 环境读取 `PUBLIC_HOST`、`PUBLIC_PORT`、`OAST_PUBLIC_URL` 和 `SKYSHIELD_IMAGE_TAG`，不读取宿主 `.env`。默认标签为 v0.1.3。部署命令会拉取五个应用镜像，初始化时下载并校验八个扫描引擎的元数据，扫描时按需拉取引擎运行镜像。BloodHound 是可选外部服务，需要使用者配置自己的实例及凭据；不携带开发机的 BloodHound 数据。
 
-默认端口是 8443；已有实例使用 3443 等自定义端口时，升级仍应传入原来的 `PUBLIC_HOST` 和 `PUBLIC_PORT`。例如 `PUBLIC_HOST=服务器IP PUBLIC_PORT=3443 sh deploy.sh`，对应访问地址为 `https://服务器IP:3443`。
+默认端口是 8443。例如 `PUBLIC_HOST=服务器IP PUBLIC_PORT=3443 sh deploy.sh`，对应访问地址为 `https://服务器IP:3443`。已有便携实例请使用最新版 `update.sh --mode docker` 升级，它会保留现有端口及访问地址。
 
 镜像下载在交互终端中固定单行刷新，显示当前阶段、耗时和实际下载/解压字节；重定向到日志时每 15 秒输出一次摘要。未发现全部镜像层前不显示推算的总百分比。使用 `SKYSHIELD_PULL_PROGRESS=plain` 可强制简洁文本，`raw` 可显示原始逐层日志。完整下载日志保存在 `tianqiong_deploy_logs` 卷，`./deploy.sh pull-logs` 查看最近一次日志。无输出超时仍按 Docker 的真实输出计算，摘要刷新不会掩盖下载停滞。
 
 全新部署不挂载源码目录、不调用宿主 Python/OpenSSL，不使用 127.0.0.1:5001 开发镜像仓库。固件 Worker 仅挂载当前样本和当前任务输出的卷子路径，离线执行。
 
-已有安装请先备份数据库、固件、共享文件和 `.local/secrets`，再按原配置启动或规划手动迁移。便携入口检测到旧数据但缺少新密钥卷时会停止，防止生成不同密钥覆盖已有实例。原 `./update.sh` 面向源码目录部署，不能作为便携部署模式之间自动迁移工具。升级数据库只执行向前迁移，不执行 migrate down。
+已有安装请先备份数据库、固件、共享文件和 `.local/secrets`，再按原配置启动或规划手动迁移。便携入口检测到旧数据但缺少新密钥卷时会停止，防止生成不同密钥覆盖已有实例。v0.1.3 的 `update.sh` 同时支持源码 Docker 和标准便携 Docker 部署，按现有方式升级，不自动迁移两种部署的数据挂载。升级数据库只执行向前迁移，不执行 migrate down。
 
 ## 既有源码部署入口
 

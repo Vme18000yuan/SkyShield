@@ -96,19 +96,24 @@ class ScriptUpdateTests(unittest.TestCase):
         images = {name: f"docker.io/solder110/skyshield-{name}@sha256:{index:064x}"
                   for index, name in enumerate(updater.COMPONENTS, 1)}
         events = []
+        available = set()
         real_command = updater.command
 
         def command(args, **settings):
             if args[:2] == ["docker", "pull"]:
                 events.append(("pull", args[-1]))
+                available.add(args[-1])
                 return ""
             if args[:3] == ["docker", "image", "inspect"]:
+                if args[-1] not in available:
+                    raise RuntimeError("image is not cached")
                 return json.dumps([{"Os": "linux", "Architecture": "amd64", "Config": {
                     "Labels": {"org.opencontainers.image.revision": self.released},
                 }}])
             if args[0] == "bash":
                 self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.released)
                 self.assertEqual(settings["env"]["SKYSHIELD_IMAGE_TAG"], "sha-" + self.released[:12])
+                self.assertEqual(settings["env"]["SKYSHIELD_UPDATER_IMAGES_READY"], "1")
                 overlay = updater.read_json(updater.STATE / "compose.release.json")["services"]
                 for name, image in images.items():
                     self.assertEqual(overlay[name]["image"], image)
@@ -118,12 +123,30 @@ class ScriptUpdateTests(unittest.TestCase):
             return real_command(args, **settings)
 
         with (patch.object(updater, "preflight"), patch.object(updater, "ensure_idle"),
+              patch.object(updater, "prepare_runtime_images"),
               patch.object(updater, "published_images", return_value=images),
               patch.object(updater, "stop_applications", side_effect=lambda _log: events.append("stop")),
               patch.object(updater, "backup_database", side_effect=lambda _folder, _log: events.append("backup")),
               patch.object(updater, "verify_runtime"), patch.object(updater, "command", side_effect=command)):
             updater.upgrade(True)
         self.assertEqual(events, [("pull", image) for image in images.values()] + ["stop", "backup", "start"])
+
+    def test_cached_immutable_image_does_not_contact_registry_again(self):
+        with patch.object(updater, "command", return_value="[]") as command:
+            updater.ensure_image("example.test/runtime@sha256:" + "a" * 64, None)
+        self.assertEqual(command.call_count, 1)
+        self.assertEqual(command.call_args.args[0][:3], ["docker", "image", "inspect"])
+
+    def test_dependency_download_failure_happens_before_service_stop(self):
+        self.use_mode("docker")
+        with (patch.object(updater, "preflight"), patch.object(updater, "prepare_images"),
+              patch.object(updater, "prepare_runtime_images", side_effect=RuntimeError("dependency unavailable")),
+              patch.object(updater, "stop_applications") as stop):
+            with self.assertRaisesRegex(RuntimeError, "未进入停机阶段"):
+                updater.upgrade(True)
+            stop.assert_not_called()
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.before)
+        self.assertEqual(updater.read_json(updater.STATE / "operation.json")["status"], "failed")
 
     def test_missing_docker_images_leave_source_and_services_available(self):
         self.use_mode("docker")
@@ -141,6 +164,23 @@ class ScriptUpdateTests(unittest.TestCase):
         self.running.return_value = self.ahead
         with patch.object(updater, "install") as install:
             with self.assertRaisesRegex(RuntimeError, "已领先发布版本"):
+                updater.upgrade(True)
+            install.assert_not_called()
+
+    def test_current_release_does_not_require_discarding_unpublished_edits(self):
+        self.use_mode("local")
+        self.running.return_value = self.released
+        (self.root / "version").write_text("unpublished changes")
+        with patch.object(updater, "install") as install:
+            updater.upgrade(True)
+            install.assert_not_called()
+        self.assertEqual((self.root / "version").read_text(), "unpublished changes")
+
+    def test_new_release_still_refuses_to_overwrite_unpublished_edits(self):
+        self.use_mode("local")
+        (self.root / "version").write_text("unpublished changes")
+        with patch.object(updater, "install") as install:
+            with self.assertRaisesRegex(RuntimeError, "未提交修改"):
                 updater.upgrade(True)
             install.assert_not_called()
 
