@@ -22,14 +22,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yyhuni/lunafox/server/internal/airuntime"
 	app "github.com/yyhuni/lunafox/server/internal/modules/intranet/application"
 )
 
 type Scanner struct {
-	Root    string
-	Resolve airuntime.MCPResolver
-	Connect airuntime.MCPConnector
+	Root string
 }
 
 func (s *Scanner) fscan() app.Capability {
@@ -57,25 +54,13 @@ func (s *Scanner) fscan() app.Capability {
 	}
 	return app.Capability{Ready: true, Version: manifest.Version, Features: manifest.Features}
 }
-func (s *Scanner) Capabilities(ctx context.Context, user int) (app.Capabilities, error) {
-	out := app.Capabilities{Fscan: s.fscan(), Impacket: s.impacket(ctx), Netexec: s.netexec(ctx), Bloodhound: []app.BloodhoundConnection{}, Executor: "本机服务端"}
-	if s.Resolve != nil {
-		configs, e := s.Resolve(ctx, user, app.Kind)
-		if e != nil {
-			return out, e
-		}
-		for _, c := range configs {
-			if c.Env["BLOODHOUND_DOMAIN"] != "" || strings.Contains(strings.ToLower(c.Name), "bloodhound") {
-				out.Bloodhound = append(out.Bloodhound, app.BloodhoundConnection{ID: c.ID, Name: c.Name})
-			}
-		}
-	}
-	return out, nil
+func (s *Scanner) Capabilities(ctx context.Context, _ int) (app.Capabilities, error) {
+	return app.Capabilities{Fscan: s.fscan(), Impacket: s.impacket(ctx), Netexec: s.netexec(ctx), Executor: "本机服务端"}, nil
 }
 func (s *Scanner) Scan(ctx context.Context, p app.Project, scan app.Scan, progress func(string)) (app.ScanOutput, error) {
 	var targets []string
-	if scan.Mode == "bloodhound" {
-		return s.scanTargets(ctx, p, scan, progress)
+	if scan.Mode != "discovery" && scan.Mode != "assessment" {
+		return app.ScanOutput{}, app.ErrInvalid
 	}
 	if json.Unmarshal(scan.Targets, &targets) != nil {
 		return app.ScanOutput{}, app.ErrInvalid
@@ -112,9 +97,6 @@ func (s *Scanner) Scan(ctx context.Context, p app.Project, scan app.Scan, progre
 }
 
 func (s *Scanner) scanTargets(ctx context.Context, p app.Project, scan app.Scan, progress func(string)) (app.ScanOutput, error) {
-	if scan.Mode == "bloodhound" {
-		return s.bloodhound(ctx, p, scan, progress)
-	}
 	options, e := scanOptions(scan)
 	if e != nil {
 		return app.ScanOutput{}, e

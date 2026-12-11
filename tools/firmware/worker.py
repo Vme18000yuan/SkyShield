@@ -485,8 +485,9 @@ def analyze(payload):
             sbom = output / 'sbom.json'; sbom.write_text(result['stdout'])
             result['sbomPath'] = str(sbom.relative_to(WORK))
     elif op == 'cve':
+        db_dir = resolve_grype_db_dir()
         env = dict(os.environ, GRYPE_DB_AUTO_UPDATE='false', GRYPE_CHECK_FOR_APP_UPDATE='false',
-                   GRYPE_DB_CACHE_DIR='/opt/grype-db')
+                   GRYPE_DB_CACHE_DIR=str(db_dir))
         result = execute(['grype', 'sbom:' + str(path), '-o', 'json'], env=env)
         result['scope'] = 'version matches require patch/configuration/reachability review; offline DB required'
     elif op == 'certificate': result = execute(['openssl', 'x509', '-in', str(path), '-noout', '-text', '-fingerprint', '-sha256'])
@@ -500,6 +501,27 @@ def analyze(payload):
     return result
 
 
+def has_grype_db(directory):
+    return directory.is_dir() and any(directory.rglob('vulnerability.db'))
+
+
+def resolve_grype_db_dir():
+    for candidate in (Path('/grype-db'), Path(os.environ.get('GRYPE_DB_CACHE_DIR', '/opt/grype-db')), Path('/opt/grype-db')):
+        if has_grype_db(candidate):
+            return candidate
+    return Path(os.environ.get('GRYPE_DB_CACHE_DIR', '/opt/grype-db'))
+
+
+def sync_grype_db():
+    target = Path(os.environ.get('GRYPE_DB_CACHE_DIR', '/grype-db'))
+    target.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, GRYPE_DB_CACHE_DIR=str(target), GRYPE_DB_AUTO_UPDATE='true', GRYPE_CHECK_FOR_APP_UPDATE='false')
+    result = execute(['grype', 'db', 'update'], timeout=900, env=env)
+    result['dbDir'] = str(target)
+    result['dbReady'] = has_grype_db(target)
+    return result
+
+
 def doctor():
     rows = []
     for command in ['file', 'unblob', 'binwalk', 'readelf', 'unsquashfs', 'ubireader_extract_files',
@@ -508,7 +530,10 @@ def doctor():
         rows.append({'name': command, 'available': bool(path), 'detail': path or '未安装'})
     rows.append({'name': 'Ghidra', 'available': Path(os.environ.get('GHIDRA_INSTALL_DIR', '/missing')).is_dir(),
                  'detail': os.environ.get('GHIDRA_INSTALL_DIR', '未配置')})
-    rows.append({'name': 'Grype offline DB', 'available': Path('/opt/grype-db').is_dir(), 'detail': '构建时固定的离线数据库；扫描时不联网'})
+    db_dir = resolve_grype_db_dir()
+    db_ready = has_grype_db(db_dir)
+    rows.append({'name': 'Grype offline DB', 'available': db_ready,
+                 'detail': f'离线漏洞库就绪（{db_dir}）；扫描时不联网' if db_ready else '尚未同步离线 CVE 库；可执行 ./deploy.sh sync-firmware-db 按需下载'})
     try:
         import yara_x
         ready = True
@@ -529,11 +554,15 @@ def doctor():
 
 if __name__ == '__main__':
     # CPU/RAM/container timeouts bound parsers; they are not AI turn budgets.
-    resource.setrlimit(resource.RLIMIT_FSIZE, (1024**3, 1024**3))
+    # Sync mode may write the multi-GiB SQLite CVE DB into persistent storage.
+    if sys.argv[1:] != ['sync-grype-db']:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1024**3, 1024**3))
     signal.alarm(1750)
     try:
         if sys.argv[1:] == ['doctor']:
             response = doctor()
+        elif sys.argv[1:] == ['sync-grype-db']:
+            response = sync_grype_db()
         elif sys.argv[1:] == ['analyze']:
             response = analyze(json.load(sys.stdin))
         else:

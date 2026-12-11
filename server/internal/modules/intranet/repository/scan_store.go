@@ -23,6 +23,9 @@ func digest(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 func (s *Store) CreateScan(ctx context.Context, user int, validatedProject app.Project, in app.CreateScan) (*app.Scan, error) {
+	if in.Mode != "discovery" && in.Mode != "assessment" {
+		return nil, app.ErrInvalid
+	}
 	id := validatedProject.ID
 	var out app.Scan
 	e := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -50,7 +53,7 @@ func (s *Store) CreateScan(ctx context.Context, user int, validatedProject app.P
 			TaskID                   *int64
 			ExecutionID, InputDigest string
 			Options                  json.RawMessage `json:",omitempty"`
-		}{in.Mode, in.Targets, in.Ports, in.TaskID, in.ExecutionID, in.InputDigest, hashOptions})
+		}{in.Mode, in.Targets, in.Ports, in.TaskID, in.ExecutionID, "", hashOptions})
 		q := tx.Raw(`SELECT `+scanColumns+` FROM intranet_scan s WHERE project_id=? AND request_id=?`, id, in.RequestID).Scan(&out)
 		if q.Error != nil {
 			return q.Error
@@ -62,20 +65,14 @@ func (s *Store) CreateScan(ctx context.Context, user int, validatedProject app.P
 			return nil
 		}
 		// The user can edit the project while the facade is checking tool readiness.
-		if in.Mode == "bloodhound" {
-			if !validatedProject.Settings().SameBinding(p.Settings()) {
-				return app.ErrScopeChanged
-			}
-		} else {
-			if !validatedProject.Scope().Equal(p.Scope()) {
-				return app.ErrScopeChanged
-			}
-			if len(in.Ports) == 0 {
-				return app.ErrInvalid
-			}
-			if _, e := p.ScanPorts(in.Mode, in.TaskID, in.Ports); e != nil {
-				return e
-			}
+		if !validatedProject.Scope().Equal(p.Scope()) {
+			return app.ErrScopeChanged
+		}
+		if len(in.Ports) == 0 {
+			return app.ErrInvalid
+		}
+		if _, e := p.ScanPorts(in.Mode, in.TaskID, in.Ports); e != nil {
+			return e
 		}
 		var count int64
 		if e := tx.Raw(`SELECT count(*) FROM intranet_scan WHERE project_id=? AND status IN('queued','running','cancelling')`, id).Scan(&count).Error; e != nil {
@@ -87,7 +84,7 @@ func (s *Store) CreateScan(ctx context.Context, user int, validatedProject app.P
 		targets, _ := json.Marshal(in.Targets)
 		ports, _ := json.Marshal(in.Ports)
 		scan := uuid.NewString()
-		if e := tx.Exec(`INSERT INTO intranet_scan(id,project_id,task_id,execution_id,request_id,request_hash,mode,targets,ports,options,input_payload,input_filename,input_digest) VALUES(?,?,?,NULLIF(?,'')::uuid,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,?)`, scan, id, in.TaskID, in.ExecutionID, in.RequestID, hash, in.Mode, string(targets), string(ports), string(options), in.InputPayload, in.InputFilename, in.InputDigest).Error; e != nil {
+		if e := tx.Exec(`INSERT INTO intranet_scan(id,project_id,task_id,execution_id,request_id,request_hash,mode,targets,ports,options) VALUES(?,?,?,NULLIF(?,'')::uuid,?,?,?,?::jsonb,?::jsonb,?::jsonb)`, scan, id, in.TaskID, in.ExecutionID, in.RequestID, hash, in.Mode, string(targets), string(ports), string(options)).Error; e != nil {
 			return e
 		}
 		return tx.Raw(`SELECT `+scanColumns+` FROM intranet_scan s WHERE id=?`, scan).Scan(&out).Error
@@ -121,30 +118,11 @@ func (s *Store) GetScan(ctx context.Context, user int, projectID, id string) (*a
 	}
 	return &out, nil
 }
-func (s *Store) CancelScan(ctx context.Context, user int, projectID, id string) (*app.Scan, error) {
-	e := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, e := project(tx, user, projectID, true, true); e != nil {
-			return e
-		}
-		var found string
-		if e := tx.Raw(`SELECT id::text FROM intranet_scan WHERE id=? AND project_id=? FOR UPDATE`, id, projectID).Scan(&found).Error; e != nil {
-			return e
-		}
-		if found == "" {
-			return app.ErrNotFound
-		}
-		return tx.Exec(`UPDATE intranet_scan SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'cancelling' END,phase='取消测绘',input_payload=NULL,finished_at=CASE WHEN status='queued' THEN clock_timestamp() ELSE finished_at END WHERE id=? AND status IN('queued','running')`, id).Error
-	})
-	if e != nil {
-		return nil, e
-	}
-	return s.GetScan(ctx, user, projectID, id)
-}
 func (s *Store) ClaimScan(ctx context.Context) (*app.Scan, *app.Project, error) {
 	var out app.Scan
 	var p *app.Project
 	e := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := tx.Exec(`UPDATE intranet_scan SET status=CASE WHEN status='cancelling' THEN 'cancelled' WHEN observation_count>0 THEN 'partial' ELSE 'failed' END,phase='执行中断',input_payload=NULL,diagnostic='执行进程中断或租约失效，已保存的历史结果仍可查看。',finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE status IN('running','cancelling') AND lease_until<clock_timestamp()`).Error; e != nil {
+		if e := expireScans(tx, ""); e != nil {
 			return e
 		}
 		// A revoked owner or stopped AI turn must not leave permanent queued work.
@@ -152,7 +130,7 @@ func (s *Store) ClaimScan(ctx context.Context) (*app.Scan, *app.Project, error) 
 			return e
 		}
 		token := uuid.NewString()
-		q := tx.Raw(`WITH candidate AS(SELECT s.id FROM intranet_scan s WHERE s.status='queued' ORDER BY s.created_at,s.id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE intranet_scan s SET status='running',phase='准备执行',started_at=clock_timestamp(),lease_token=?::uuid,lease_until=clock_timestamp()+interval '90 seconds' FROM candidate c WHERE s.id=c.id RETURNING `+scanColumns+`,s.input_payload`, token).Scan(&out)
+		q := tx.Raw(`WITH candidate AS(SELECT s.id FROM intranet_scan s WHERE s.status='queued' AND s.mode IN ('discovery','assessment') ORDER BY s.created_at,s.id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE intranet_scan s SET status='running',phase='准备执行',started_at=clock_timestamp(),lease_token=?::uuid,lease_until=clock_timestamp()+interval '90 seconds' FROM candidate c WHERE s.id=c.id RETURNING `+scanColumns, token).Scan(&out)
 		if q.Error != nil {
 			return q.Error
 		}
@@ -188,9 +166,6 @@ func (s *Store) FinishScan(ctx context.Context, scan app.Scan, out app.ScanOutpu
 		part := out
 		part.Observations = out.Observations[offset:end]
 		last := end == len(out.Observations)
-		if !last {
-			part.Graph = nil
-		}
 		done, e := s.finishScanBatch(ctx, scan, part, scanErr, last)
 		if e != nil || done {
 			return e
@@ -221,22 +196,17 @@ func (s *Store) finishScanBatch(ctx context.Context, scan app.Scan, out app.Scan
 		if current.Status == "cancelling" || errors.Is(scanErr, context.Canceled) {
 			status = "cancelled"
 			out.Observations = nil
-			out.Graph = nil
 		}
 		if scan.TaskID != nil {
 			if e = liveTask(tx, owner, p.ID, *scan.TaskID, scan.ExecutionID); e != nil {
 				status = "cancelled"
 				out.Observations = nil
-				out.Graph = nil
 				diagnostic = "关联 AI 执行已停止"
 			}
 		}
-		if status == "cancelled" && scan.Mode == "bloodhound" && scan.InputDigest != "" {
-			diagnostic = strings.TrimSpace(diagnostic + "\n已停止本地导入等待；BloodHound 远端可能仍在入库，可稍后同步权限图确认结果。")
-		}
 		if status != "cancelled" && (scanErr != nil || out.Incomplete) {
 			status = "partial"
-			if len(out.Observations) == 0 && out.Graph == nil && current.ObservationCount == 0 {
+			if len(out.Observations) == 0 && current.ObservationCount == 0 {
 				status = "failed"
 			}
 			if scanErr != nil {
@@ -294,6 +264,7 @@ func (s *Store) finishScanBatch(ctx context.Context, scan app.Scan, out app.Scan
 				continue
 			}
 			item.ID = observationID
+			item.ScanID = scan.ID
 			if e = saveObservation(tx, *p, item); e != nil {
 				return e
 			}
@@ -317,14 +288,6 @@ func (s *Store) finishScanBatch(ctx context.Context, scan app.Scan, out app.Scan
 				if e = tx.Exec(`SELECT tq_save_intranet_finding(?,?,?,?,?,?,?,?,NULL)`, p.ID, observationID, name, severity, class, item.Status, "核对服务配置与版本，限制访问并按供应商建议修复。", "fscan").Error; e != nil {
 					return e
 				}
-			}
-		}
-		if out.Graph != nil {
-			graph := *out.Graph
-			graph.SourceConnectionID = p.BloodhoundMCPID
-			raw, _ := json.Marshal(graph)
-			if e = tx.Exec(`INSERT INTO intranet_directory_snapshot(project_id,scan_id,domain_sid,graph,truncated) VALUES(?,?,?,?::jsonb,?) ON CONFLICT(project_id) DO UPDATE SET scan_id=EXCLUDED.scan_id,domain_sid=EXCLUDED.domain_sid,graph=EXCLUDED.graph,truncated=EXCLUDED.truncated,observed_at=clock_timestamp()`, p.ID, scan.ID, p.DomainSID, string(raw), out.Graph.Truncated).Error; e != nil {
-				return e
 			}
 		}
 		if len(diagnostic) > 16384 {
@@ -367,7 +330,12 @@ func saveObservation(tx *gorm.DB, p app.Project, o app.Observation) error {
 	if e != nil {
 		return e
 	}
-	if e = tx.Exec(`INSERT INTO intranet_host(id,project_id,ip,asset_id,hostname,operating_system,first_seen_at,last_seen_at) VALUES(?,?,?::inet,?,?,?,?,?) ON CONFLICT(project_id,ip) DO UPDATE SET hostname=COALESCE(NULLIF(EXCLUDED.hostname,''),intranet_host.hostname),operating_system=COALESCE(NULLIF(EXCLUDED.operating_system,''),intranet_host.operating_system),last_seen_at=GREATEST(intranet_host.last_seen_at,EXCLUDED.last_seen_at)`, uuid.NewString(), p.ID, o.IP, asset, detailString(details, "hostname", "computer_name"), detailString(details, "os", "os_version", "operating_system"), o.ObservedAt, o.ObservedAt).Error; e != nil {
+	var hostID string
+	hostname, os := detailString(details, "hostname", "computer_name"), detailString(details, "os", "os_version", "operating_system")
+	if e = tx.Raw(`INSERT INTO intranet_host(id,project_id,ip,asset_id,hostname,operating_system,first_seen_at,last_seen_at) VALUES(?,?,?::inet,?,?,?,?,?) ON CONFLICT(project_id,ip) DO UPDATE SET hostname=COALESCE(NULLIF(EXCLUDED.hostname,''),intranet_host.hostname),operating_system=COALESCE(NULLIF(EXCLUDED.operating_system,''),intranet_host.operating_system),last_seen_at=GREATEST(intranet_host.last_seen_at,EXCLUDED.last_seen_at) RETURNING id::text`, uuid.NewString(), p.ID, o.IP, asset, hostname, os, o.ObservedAt, o.ObservedAt).Row().Scan(&hostID); e != nil {
+		return e
+	}
+	if e = saveHostSnapshot(tx, p.ID, hostID, hostname, os, o); e != nil {
 		return e
 	}
 	if o.Port == 0 {
@@ -378,7 +346,8 @@ func saveObservation(tx *gorm.DB, p app.Project, o app.Observation) error {
 	if e != nil {
 		return e
 	}
-	return tx.Exec(`
+	var serviceID string
+	if e = tx.Raw(`
 INSERT INTO intranet_service(id,project_id,ip,port,asset_id,service_name,version,banner,observation_id,first_seen_at,last_seen_at)
 VALUES(?,?,?::inet,?,?,?,?,?,?,?,?)
 ON CONFLICT(project_id,ip,port,protocol) DO UPDATE SET
@@ -392,5 +361,9 @@ ON CONFLICT(project_id,ip,port,protocol) DO UPDATE SET
  END,
  banner=COALESCE(NULLIF(EXCLUDED.banner,''),intranet_service.banner),
  observation_id=EXCLUDED.observation_id,
- last_seen_at=GREATEST(intranet_service.last_seen_at,EXCLUDED.last_seen_at)`, uuid.NewString(), p.ID, o.IP, o.Port, serviceAsset, name, version, banner, o.ID, o.ObservedAt, o.ObservedAt).Error
+ last_seen_at=GREATEST(intranet_service.last_seen_at,EXCLUDED.last_seen_at)
+ RETURNING id::text`, uuid.NewString(), p.ID, o.IP, o.Port, serviceAsset, name, version, banner, o.ID, o.ObservedAt, o.ObservedAt).Row().Scan(&serviceID); e != nil {
+		return e
+	}
+	return saveServiceSnapshot(tx, p.ID, serviceID, name, version, banner, o)
 }

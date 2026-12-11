@@ -153,13 +153,42 @@ func (r *ContainerRunner) command(ctx context.Context, name string, args []strin
 	return out.Bytes(), nil
 }
 func (r *ContainerRunner) baseArgs(name string) []string {
-	return []string{"run", "--rm", "--init", "--name", name, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "6g", "--cpus", "2", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--tmpfs", "/tmp:rw,nosuid,nodev,size=1g", "--interactive"}
+	return []string{"run", "--rm", "--init", "--name", name, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", "label=disable", "--pids-limit", "256", "--memory", "6g", "--cpus", "2", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--tmpfs", "/tmp:rw,nosuid,nodev,size=1g", "--interactive"}
+}
+func (r *ContainerRunner) imagePresent(ctx context.Context) bool {
+	if strings.TrimSpace(r.Image) == "" {
+		return false
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return exec.CommandContext(checkCtx, "docker", "image", "inspect", r.Image).Run() == nil
+}
+func (r *ContainerRunner) grypeDBMounts() []string {
+	if r.Root == "" || !filepath.IsAbs(r.Root) {
+		return nil
+	}
+	dbDir := filepath.Join(r.Root, "grype-db")
+	info, err := os.Stat(dbDir)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	if r.Volume == "" {
+		return []string{"--mount", "type=bind,source=" + dbDir + ",target=/grype-db,readonly"}
+	}
+	if !dockerVolumeName.MatchString(r.Volume) {
+		return nil
+	}
+	return []string{"--mount", "type=volume,source=" + r.Volume + ",volume-subpath=grype-db,target=/grype-db,readonly"}
 }
 func (r *ContainerRunner) Capabilities(ctx context.Context) ([]app.Capability, error) {
+	if !r.imagePresent(ctx) {
+		return []app.Capability{{Name: "firmware-worker", Available: false, Detail: "固件分析镜像尚未下载（首次部署默认跳过以提速）；可执行 ./deploy.sh pull-firmware 按需下载"}}, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	name := "skyshield-fw-doctor-" + uuid.NewString()
-	args := append(r.baseArgs(name), r.Image, "doctor")
+	args := append(r.baseArgs(name), r.grypeDBMounts()...)
+	args = append(args, r.Image, "doctor")
 	raw, e := r.command(ctx, name, args, nil)
 	if e != nil {
 		return []app.Capability{{Name: "firmware-worker", Available: false, Detail: e.Error()}}, nil
@@ -211,6 +240,7 @@ func (r *ContainerRunner) Execute(ctx context.Context, b app.Binding, in app.Too
 		return out, e
 	}
 	args = append(args, mounts...)
+	args = append(args, r.grypeDBMounts()...)
 	args = append(args, r.Image, "analyze")
 	input, _ := json.Marshal(map[string]any{"request": in, "imageSha256": b.Image.SHA256, "invocationId": uuid.NewString()})
 	raw, e := r.command(ctx, name, args, input)

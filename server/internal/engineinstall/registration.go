@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
+	"time"
 
 	"github.com/yyhuni/lunafox/contracts/ociartifact"
 	catalogdomain "github.com/yyhuni/lunafox/server/internal/modules/catalog/domain"
@@ -104,11 +106,19 @@ func (service *EngineRegistrationService) InstallInventory(
 		return nil, err
 	}
 	registered := make([]catalogdomain.Engine, 0, len(inventory.EnginePackages))
+	total := len(inventory.EnginePackages)
 	for index, item := range inventory.EnginePackages {
+		started := time.Now()
+		ref := ""
+		if len(item.Candidates.References) > 0 {
+			ref = item.Candidates.References[0].String()
+		}
+		fmt.Fprintf(os.Stderr, "[engine-bootstrap %d/%d] verifying %s\n", index+1, total, ref)
 		record, err := service.Install(ctx, item.Candidates, allowReplacement)
 		if err != nil {
 			return nil, fmt.Errorf("register Engine Package v2 inventory item %d: %w", index, err)
 		}
+		fmt.Fprintf(os.Stderr, "[engine-bootstrap %d/%d] ready %s (%s)\n", index+1, total, record.EngineID, time.Since(started).Round(100*time.Millisecond))
 		registered = append(registered, cloneEngineRegistration(*record))
 	}
 	return registered, nil

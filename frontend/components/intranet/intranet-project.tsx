@@ -21,14 +21,12 @@ import { IntranetOverview } from "./intranet-overview"
 import { IntranetFindings, IntranetHosts, IntranetReports, IntranetScans, IntranetServices } from "./intranet-records"
 import { IntranetAssets } from "./intranet-assets"
 import { formatProjectPorts } from "./intranet-project-ports"
-import { BloodhoundPanel } from "./bloodhound-panel"
 
 const projectTabs = {
   overview: "概况",
   assets: "内网资产",
   hosts: "主机",
   services: "服务",
-  directory: "BloodHound",
   scans: "扫描记录",
   findings: "安全发现",
   reports: "任务与报告",
@@ -43,10 +41,10 @@ function isProjectTab(value: unknown): value is ProjectTab {
 export function IntranetProject({ id, initialTab = "overview" }: { id: string; initialTab?: string }) {
   const query = useIntranetProject(id)
   const capabilities = useIntranetCapabilities()
-  const { scan, remove } = useIntranetMutations()
+  const { scan, remove, cancelScans } = useIntranetMutations()
   const router = useRouter()
   const [tab, setTab] = useState<ProjectTab>(isProjectTab(initialTab) ? initialTab : "overview")
-  const [mode, setMode] = useState<Exclude<IntranetScanMode, "bloodhound"> | "smb_inventory" | "netexec_inventory">("discovery")
+  const [mode, setMode] = useState<IntranetScanMode | "smb_inventory" | "netexec_inventory">("discovery")
   const [inventoryTargets, setInventoryTargets] = useState("")
   const [inventoryPort, setInventoryPort] = useState("445")
   const [error, setError] = useState("")
@@ -55,6 +53,17 @@ export function IntranetProject({ id, initialTab = "overview" }: { id: string; i
   if (query.error) return <AppErrorState error={normalizeError(query.error)} onRetry={query.refetch} />
   const p = query.data
   if (!p) return <Skeleton className="h-80 w-full" />
+  const activeScans = p.activeScanCount ?? 0
+
+  async function stopScans() {
+    setError("")
+    try {
+      await cancelScans.mutateAsync(id)
+      setTab("scans")
+    } catch (reason) {
+      setError(getErrorMessage(reason))
+    }
+  }
 
   async function startScan() {
     setError("")
@@ -91,7 +100,7 @@ export function IntranetProject({ id, initialTab = "overview" }: { id: string; i
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="sm" variant="ghost" render={<Link href="/internal-pentest/projects/" />}><ChevronLeft />项目列表</Button>
             <Button size="sm" render={<Link href={`/ai/chat/?agent=internal_pentest&projectId=${id}`} />}>AI 分析</Button>
-            <Button size="icon-sm" variant="ghost" title="删除项目" aria-label="删除项目" onClick={() => { setConfirmation(""); setDeleting(true) }}><Trash2 /></Button>
+            <Button size="icon-sm" variant="ghost" title="删除项目" aria-label="删除项目" onClick={() => { setError(""); setConfirmation(""); setDeleting(true) }}><Trash2 /></Button>
           </div>
         )}
       />
@@ -106,11 +115,13 @@ export function IntranetProject({ id, initialTab = "overview" }: { id: string; i
           </SelectContent>
         </Select>
         {(mode === "smb_inventory" || mode === "netexec_inventory") && <><Input aria-label="SMB 盘点目标" placeholder={mode === "smb_inventory" ? "IP 或网段，最多 32 个地址" : "IPv4，最多 8 个地址"} className="w-64" value={inventoryTargets} onChange={event => setInventoryTargets(event.target.value)} /><Input aria-label="SMB 端口" className="w-24" value={inventoryPort} onChange={event => setInventoryPort(event.target.value)} /></>}
-        <Button size="sm" variant="outline" loading={scan.isPending} loadingLabel="正在提交…" disabled={mode === "smb_inventory" ? !capabilities.data?.impacket?.ready : mode === "netexec_inventory" ? !capabilities.data?.netexec?.ready : !capabilities.data?.fscan.ready} onClick={startScan}>开始测绘</Button>
+        <Button size="sm" variant="outline" loading={scan.isPending} loadingLabel="正在提交…" disabled={activeScans > 0 || (mode === "smb_inventory" ? !capabilities.data?.impacket?.ready : mode === "netexec_inventory" ? !capabilities.data?.netexec?.ready : !capabilities.data?.fscan.ready)} onClick={startScan}>开始测绘</Button>
+        <Button size="sm" variant="outline" loading={cancelScans.isPending} loadingLabel="正在请求停止…" disabled={activeScans === 0 || p.canEditScope === false} onClick={stopScans}>停止测绘</Button>
         {capabilities.isPending ? <span className="text-xs text-muted-foreground">检查工具中…</span>
           : mode === "smb_inventory" ? !capabilities.data?.impacket?.ready && <span className="text-xs text-muted-foreground">{capabilities.data?.impacket?.message || "Impacket 不可用"}</span> : mode === "netexec_inventory" ? !capabilities.data?.netexec?.ready && <span className="text-xs text-muted-foreground">{capabilities.data?.netexec?.message || "NetExec 不可用"}</span> : !capabilities.data?.fscan.ready && <span className="text-xs text-muted-foreground">{capabilities.data?.fscan.message || "扫描工具不可用"}</span>}
         {capabilities.error && <Button variant="link" size="sm" onClick={() => void capabilities.refetch()}>重试</Button>}
       </div>
+      {activeScans > 0 && <p role="status" className="text-xs text-muted-foreground">本项目有 {activeScans} 个扫描尚未结束。停止测绘会取消排队任务，并通知正在执行的扫描退出；可在扫描记录中查看状态。</p>}
       {mode === "netexec_inventory" && <p className="text-xs text-muted-foreground">NetExec 还会访问 88、135、389、636、3268、9389 端口，并尝试匿名及 Guest 登录；这些端口须在项目范围内。</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Tabs value={tab} onValueChange={value => { if (isProjectTab(value)) setTab(value) }}>
@@ -135,8 +146,7 @@ export function IntranetProject({ id, initialTab = "overview" }: { id: string; i
         <TabsContent value="assets">{tab === "assets" && <IntranetAssets id={id} onShowList={setTab} />}</TabsContent>
         <TabsContent value="hosts">{tab === "hosts" && <IntranetHosts id={id} />}</TabsContent>
         <TabsContent value="services">{tab === "services" && <IntranetServices id={id} />}</TabsContent>
-        <TabsContent value="directory">{tab === "directory" && <BloodhoundPanel project={p} onQueued={() => setTab("scans")} />}</TabsContent>
-        <TabsContent value="scans">{tab === "scans" && <IntranetScans id={id} onDirectory={() => setTab("directory")} />}</TabsContent>
+        <TabsContent value="scans">{tab === "scans" && <IntranetScans id={id} />}</TabsContent>
         <TabsContent value="findings">{tab === "findings" && <IntranetFindings id={id} />}</TabsContent>
         <TabsContent value="reports">{tab === "reports" && <IntranetReports id={id} />}</TabsContent>
       </Tabs>
@@ -146,8 +156,10 @@ export function IntranetProject({ id, initialTab = "overview" }: { id: string; i
             <DialogTitle>删除内网项目</DialogTitle>
             <DialogDescription>先停止项目任务。已归集的资产、漏洞及历史证据会保留。</DialogDescription>
           </DialogHeader>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {activeScans > 0 && <div className="space-y-2"><p role="status" className="text-sm text-muted-foreground">还有 {activeScans} 个扫描尚未结束。停止完成后即可删除项目。</p><Button variant="outline" disabled={p.canEditScope === false} loading={cancelScans.isPending} loadingLabel="正在请求停止…" onClick={stopScans}>停止项目测绘</Button></div>}
           <label className="space-y-2 text-sm">输入「{p.displayName}」确认<Input value={confirmation} onChange={event => setConfirmation(event.target.value)} aria-label="确认删除的内网项目名称" /></label>
-          <Button variant="destructive" loading={remove.isPending} loadingLabel="正在删除…" disabled={confirmation !== p.displayName} onClick={deleteProject}>确认删除</Button>
+          <Button variant="destructive" loading={remove.isPending} loadingLabel="正在删除…" disabled={activeScans > 0 || confirmation !== p.displayName} onClick={deleteProject}>确认删除</Button>
         </DialogContent>
       </Dialog>
     </div>

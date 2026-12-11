@@ -35,26 +35,7 @@ func (f *Facade) CreateProject(ctx context.Context, user int, in CreateProject) 
 	if err != nil {
 		return nil, err
 	}
-	if err := f.checkProjectConnection(ctx, user, in.BloodhoundMCPID); err != nil {
-		return nil, err
-	}
 	return f.Store.CreateProject(ctx, user, in)
-}
-
-func (f *Facade) checkProjectConnection(ctx context.Context, user int, id string) error {
-	if id == "" {
-		return nil
-	}
-	caps, err := f.Scanner.Capabilities(ctx, user)
-	if err != nil {
-		return err
-	}
-	for _, connection := range caps.Bloodhound {
-		if connection.ID == id {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w：请选择已启用的 BloodHound MCP 连接", ErrUnavailable)
 }
 
 func (f *Facade) UpdateProjectScope(ctx context.Context, user int, id string, in UpdateProjectScope) (*Project, error) {
@@ -104,17 +85,7 @@ func (f *Facade) UpdateProjectScope(ctx context.Context, user int, id string, in
 		if err = in.Settings.normalize(); err != nil {
 			return nil, err
 		}
-		if in.Settings.BloodhoundMCPID != "" && !in.Settings.SameBinding(*in.PreviousSettings) {
-			current, err := f.Store.GetProject(ctx, user, id, true)
-			if err != nil {
-				return nil, err
-			}
-			if !in.Settings.SameBinding(current.Settings()) {
-				if err := f.checkProjectConnection(ctx, user, in.Settings.BloodhoundMCPID); err != nil {
-					return nil, err
-				}
-			}
-		}
+
 	}
 	return f.Store.UpdateProjectScope(ctx, user, id, in)
 }
@@ -127,7 +98,7 @@ func (f *Facade) CreateScan(ctx context.Context, user int, project string, in Cr
 	if err != nil {
 		return nil, err
 	}
-	if in.Mode != "discovery" && in.Mode != "assessment" && in.Mode != "bloodhound" {
+	if in.Mode != "discovery" && in.Mode != "assessment" {
 		return nil, ErrInvalid
 	}
 	in.Options, err = NormalizeScanOptions(in.Mode, in.Options)
@@ -138,82 +109,69 @@ func (f *Facade) CreateScan(ctx context.Context, user int, project string, in Cr
 	if err != nil {
 		return nil, err
 	}
-	if in.Mode == "bloodhound" {
-		if p.BloodhoundMCPID == "" {
-			return nil, fmt.Errorf("%w：项目未绑定 BloodHound", ErrUnavailable)
+	if in.Options.InventoryTool != "" {
+		capability := caps.Impacket
+		if in.Options.InventoryTool == "netexec" {
+			capability = caps.Netexec
 		}
-		if in.InputFilename != "" {
-			if err := ValidateDirectoryUpload(in.InputFilename, in.InputPayload, p.DomainSID); err != nil {
-				return nil, err
-			}
-		}
-		in.Targets = []string{}
-		in.Ports = []int{}
-	} else {
-		if in.Options.InventoryTool != "" {
-			capability := caps.Impacket
-			if in.Options.InventoryTool == "netexec" {
-				capability = caps.Netexec
-			}
-			if !capability.Ready {
-				return nil, fmt.Errorf("%w：%s", ErrUnavailable, capability.Message)
-			}
-			if in.Options.InventoryTool == "netexec" {
-				needed := NetexecInventoryPorts(in.Options.InventoryPort)
-				if len(in.Ports) == 0 {
-					in.Ports = needed
-				} else {
-					for _, port := range needed {
-						if !slices.Contains(in.Ports, port) {
-							return nil, fmt.Errorf("%w：NetExec 需要选择 SMB 及 RPC/AD 端口 %v", ErrInvalid, needed)
-						}
-					}
-				}
-			} else if len(in.Ports) == 0 {
-				in.Ports = []int{445}
-			}
-			if in.Options.InventoryTool == "impacket" && (len(in.Ports) != 1 || in.Ports[0] == 139) {
-				return nil, fmt.Errorf("%w：SMB 盘点需要一个 TCP 端口，不能使用 139", ErrInvalid)
-			}
-		} else {
-			if !caps.Fscan.Ready {
-				return nil, fmt.Errorf("%w：%s", ErrUnavailable, caps.Fscan.Message)
-			}
-			for _, feature := range in.Options.RequiredFeatures() {
-				if !slices.Contains(caps.Fscan.Features, feature) {
-					return nil, fmt.Errorf("%w：当前 fscan 未安装 %s 能力，请更新内网工具", ErrUnavailable, feature)
-				}
-			}
-		}
-		scope, err := SelectTargetScope(*p, in.Targets)
-		if err != nil {
-			return nil, err
-		}
-		if in.Options.InventoryTool == "impacket" && scope.Count().Cmp(big.NewInt(32)) > 0 {
-			return nil, fmt.Errorf("%w：SMB 盘点单次最多 32 个地址", ErrInvalid)
-		}
-		if in.Options.InventoryTool == "netexec" && scope.Count().Cmp(big.NewInt(8)) > 0 {
-			return nil, fmt.Errorf("%w：NetExec 盘点单次最多 8 个地址", ErrInvalid)
-		}
-		in.Targets = scope.Targets()
-		if scope.Count().Cmp(big.NewInt(TargetBatchSize)) <= 0 {
-			in.Targets, err = ExpandTargets(*p, in.Targets)
-			if err != nil {
-				return nil, err
-			}
+		if !capability.Ready {
+			return nil, fmt.Errorf("%w：%s", ErrUnavailable, capability.Message)
 		}
 		if in.Options.InventoryTool == "netexec" {
-			for _, target := range in.Targets {
-				ip, e := netip.ParseAddr(target)
-				if e != nil || !ip.Is4() {
-					return nil, fmt.Errorf("%w：NetExec 盘点当前仅支持 IPv4", ErrInvalid)
+			needed := NetexecInventoryPorts(in.Options.InventoryPort)
+			if len(in.Ports) == 0 {
+				in.Ports = needed
+			} else {
+				for _, port := range needed {
+					if !slices.Contains(in.Ports, port) {
+						return nil, fmt.Errorf("%w：NetExec 需要选择 SMB 及 RPC/AD 端口 %v", ErrInvalid, needed)
+					}
 				}
 			}
+		} else if len(in.Ports) == 0 {
+			in.Ports = []int{445}
 		}
-		in.Ports, err = p.ScanPorts(in.Mode, in.TaskID, in.Ports)
+		if in.Options.InventoryTool == "impacket" && (len(in.Ports) != 1 || in.Ports[0] == 139) {
+			return nil, fmt.Errorf("%w：SMB 盘点需要一个 TCP 端口，不能使用 139", ErrInvalid)
+		}
+	} else {
+		if !caps.Fscan.Ready {
+			return nil, fmt.Errorf("%w：%s", ErrUnavailable, caps.Fscan.Message)
+		}
+		for _, feature := range in.Options.RequiredFeatures() {
+			if !slices.Contains(caps.Fscan.Features, feature) {
+				return nil, fmt.Errorf("%w：当前 fscan 未安装 %s 能力，请更新内网工具", ErrUnavailable, feature)
+			}
+		}
+	}
+	scope, err := SelectTargetScope(*p, in.Targets)
+	if err != nil {
+		return nil, err
+	}
+	if in.Options.InventoryTool == "impacket" && scope.Count().Cmp(big.NewInt(32)) > 0 {
+		return nil, fmt.Errorf("%w：SMB 盘点单次最多 32 个地址", ErrInvalid)
+	}
+	if in.Options.InventoryTool == "netexec" && scope.Count().Cmp(big.NewInt(8)) > 0 {
+		return nil, fmt.Errorf("%w：NetExec 盘点单次最多 8 个地址", ErrInvalid)
+	}
+	in.Targets = scope.Targets()
+	if scope.Count().Cmp(big.NewInt(TargetBatchSize)) <= 0 {
+		in.Targets, err = ExpandTargets(*p, in.Targets)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if in.Options.InventoryTool == "netexec" {
+		for _, target := range in.Targets {
+			ip, e := netip.ParseAddr(target)
+			if e != nil || !ip.Is4() {
+				return nil, fmt.Errorf("%w：NetExec 盘点当前仅支持 IPv4", ErrInvalid)
+			}
+		}
+	}
+	in.Ports, err = p.ScanPorts(in.Mode, in.TaskID, in.Ports)
+	if err != nil {
+		return nil, err
 	}
 	return f.Store.CreateScan(ctx, user, *p, in)
 }

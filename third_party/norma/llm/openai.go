@@ -357,7 +357,7 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 			}
 			// Empty completion: re-request a few times before surfacing it. Safe
 			// to retry because nothing was yielded downstream this attempt.
-			if !emitted && isEmptyResponseRetryable(stopReason) && attempt < p.cfg.emptyRetries() {
+			if !IsSingleAttempt(ctx) && !emitted && isEmptyResponseRetryable(stopReason) && attempt < p.cfg.emptyRetries() {
 				if !backoffSleep(ctx, p.cfg.emptyRetryDelay(attempt)) {
 					yield(StreamEvent{}, ctx.Err())
 					return
@@ -403,7 +403,7 @@ func (p *openaiProvider) Complete(ctx context.Context, req CompletionRequest) (M
 		}
 		// Empty completion (no content blocks): re-request a few times before
 		// returning it, mirroring the streaming path.
-		if len(msg.Content) == 0 && isEmptyResponseRetryable(stop) && attempt < p.cfg.emptyRetries() {
+		if !IsSingleAttempt(ctx) && len(msg.Content) == 0 && isEmptyResponseRetryable(stop) && attempt < p.cfg.emptyRetries() {
 			if !backoffSleep(ctx, p.cfg.emptyRetryDelay(attempt)) {
 				return Message{}, "", Usage{}, ctx.Err()
 			}

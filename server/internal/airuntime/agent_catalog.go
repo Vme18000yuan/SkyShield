@@ -46,7 +46,7 @@ func AgentWrapupPolicy(definition ChatAgentDefinition) agent.WrapupPolicy {
 }
 
 var builtinChatAgents = []ChatAgentDefinition{
-	{Key: IntranetAgentKey, Name: "内网渗透", Description: "绑定组织与内网项目，执行测绘和服务安全检查，分析 BloodHound 域权限关系并生成报告。", Role: "assistant", Builtin: true, Enabled: true, RunSeconds: 0},
+	{Key: IntranetAgentKey, Name: "内网渗透", Description: "绑定组织与内网项目，执行测绘和服务安全检查，复核证据并生成报告。", Role: "assistant", Builtin: true, Enabled: true, RunSeconds: 0},
 	{Key: FirmwareAgentKey, Name: "固件安全分析", Description: "绑定固件项目，进行隔离的静态分析、通用 IoT 基线与标准映射，交付可追溯报告。", Role: "assistant", Builtin: true, Enabled: true, RunSeconds: 0},
 	{Key: CodeAuditAgentKey, Name: "代码审计", Description: "绑定源码项目，自动推进项目画像、分类审计、复核与报告，保存阶段进度和漏洞证据。", Role: "assistant", Builtin: true, Enabled: true, RunSeconds: 0},
 	{Key: "goals", Name: "目标拆解", Description: "把渗透任务目标拆解成若干独立、可验证的子目标。", Role: "goals", SettingsKey: "planner", Builtin: true, Enabled: true, RunSeconds: 0},

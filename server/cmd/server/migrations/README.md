@@ -19,6 +19,27 @@ Documents use UTF-8 JSON stored as text to preserve escaped NUL bytes and exact
 request line endings, bounded to 32 MiB per workspace. Include this table in
 database backups. Its down migration is destructive test teardown only.
 
+## Pending BloodHound Domains (historical; retired by 000118)
+
+Forward migration `000116_intranet_pending_domain` keeps the unique active
+connection/domain binding for confirmed SIDs and excludes empty SIDs from that
+index. Multiple projects can select a connection before their domain is known;
+existing rows are preserved. Import validation and a project-locked transaction
+confirm a domain before any directory synchronization. The down migration is
+only for isolated tests and refuses to restore the old uniqueness rule when
+multiple pending projects share a connection; it does not delete their data.
+
+## Network Inventory Snapshots
+
+Forward migration `000117_intranet_inventory_snapshots` adds per-scan network
+inventory projections and current-inventory views. Existing projects are
+backfilled from the newest successful discovery/assessment scan's evidence,
+including successful empty results. Asset identities, observations, findings
+and directory snapshots are preserved. New inventory becomes visible only when
+its scan succeeds; failed/partial/cancelled work cannot replace it. Request
+creation order prevents late older work from superseding newer results. The down
+migration removes only these projections and is isolated-test teardown only.
+
 ## Upgrade Operation Baseline
 
 The frozen `000001` baseline includes `upgrade_operation`, the Server-owned
@@ -389,3 +410,21 @@ backfilling existing firmware findings without modifying them. Review state and
 removal tombstones survive repeated analyses of the same immutable image. The
 existing project, task, evidence and report lifecycles remain authoritative.
 The down file is destructive isolated-test teardown only.
+
+## 000118 BloodHound retirement
+
+Retires pending directory work and prevents new active directory scans. Disables
+only the installed adapter identified by its executable path and removes its
+Agent mappings. Preserves encrypted configuration, project binding columns,
+snapshots, uploads and historical records. The down migration removes the check
+constraint for isolated tests; it never resumes work or enables adapters.
+Historical migrations, including 000116, remain unchanged.
+
+## 000119 Remove retired BloodHound MCP settings
+
+Deletes the bundled adapter rows identified by their executable paths, so they
+no longer appear as disabled connections in AI Settings. Existing foreign keys
+clear obsolete project references and remove Agent bindings. Preserves projects,
+directory snapshots, scan evidence and user-managed MCP connections, including
+ones with the old display name. The down migration does not recreate removed
+configuration; recovery uses the deployment backup. Migration 000118 is frozen.

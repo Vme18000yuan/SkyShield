@@ -13,7 +13,6 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 DEST = Path(os.environ.get("SKYSHIELD_INTRANET_TOOLS_DIR", ROOT / ".local/intranet-tools"))
 PINS = {"fscan": ("https://github.com/shadow1ng/fscan.git", "477d81b0083a4b88fb99e4f8eb6fbab538bc8881"),
-        "bloodhound_mcp": ("https://github.com/mwnickerson/bloodhound_mcp.git", "cdb17097e761c8a8622cb93bc3ba49a9e150bb6e"),
         "impacket": ("https://github.com/fortra/impacket.git", "c456746d7a0f0bb25e8968a59f25aae1ad519935"),
         "netexec": ("https://github.com/Pennyw0rth/NetExec.git", "c7dc286ba65daf10402cdc470e531b84e6d3d911")}
 
@@ -57,7 +56,7 @@ def main():
             run("python3", str(ROOT / "scripts/intranet-fscan/patch.py"), str(source), commit)
             modules = ["netbios", "smb", "redis", "mongodb", "memcached", "ssh", "ftp", "mysql", "mssql", "postgresql", "oracle", "rdp", "vnc", "webtitle", "webpoc"]
             tags = ",".join(["plugin_selective", *["plugin_" + name for name in modules]])
-            run("go", "build", "-trimpath", "-tags", tags, "-o", str(DEST / "fscan.new"), ".", cwd=source)
+            run("go", "build", "-trimpath", "-ldflags=-s -w", "-tags", tags, "-o", str(DEST / "fscan.new"), ".", cwd=source)
             names = []
             for poc in (source / "webscan/pocs").iterdir():
                 if poc.suffix not in (".yaml", ".yml"):
@@ -80,20 +79,6 @@ def main():
             run(uv, "venv", "--allow-existing", "--python", "/usr/bin/python3", str(venv))
             run(uv, "pip", "install", "--python", str(venv / "bin/python"), str(source))
             shutil.copyfile(ROOT / "scripts/intranet-impacket/smb_inventory.py", DEST / "impacket-inventory.py")
-        else:
-            # BloodHound CE uses include_properties; the pinned upstream MCP
-            # sends includeproperties, silently dropping node properties.
-            target = source / "lib/bloodhound_api.py"
-            original = subprocess.check_output(["git", "-C", str(source), "show", f"{commit}:lib/bloodhound_api.py"]).decode()
-            needle = 'data = {"query": query, "includeproperties": include_properties}'
-            assert original.count(needle) == 1
-            target.write_text(original.replace(needle, 'data = {"query": query, "include_properties": include_properties}'))
-            uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
-            run(uv, "sync", "--frozen", "--no-dev", "--no-editable", "--reinstall-package", "bloodhound-mcp", "--python", "/usr/bin/python3", cwd=source)
-            launcher = DEST / "bloodhound-mcp"
-            import shlex
-            launcher.write_text("#!/bin/sh\nexec " + shlex.quote(str(source / ".venv/bin/python")) + " -m main\n")
-            launcher.chmod(0o700)
     print("Intranet adapters installed:", DEST)
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# SkyShield v0.1.3 portable deployment. All resources are supplied by images.
+# SkyShield v0.1.4 portable deployment. All resources are supplied by images.
 name: tianqiong
 x-runtime:
   restart: unless-stopped
@@ -25,11 +25,11 @@ x-server-env: &id002
   OAST_DNS_LISTEN: ${OAST_DNS_LISTEN:-}
   OAST_DNS_ZONE: ${OAST_DNS_ZONE:-}
   OAST_DNS_ANSWER_IP: ${OAST_DNS_ANSWER_IP:-}
-  RELEASE_VERSION: 0.1.3
+  RELEASE_VERSION: 0.1.4
   AGENT_VERSION: 0.0.1-alpha.229
   AGENT_IMAGE_REF: docker.io/yyhuni/lunafox-agent@sha256:a0dbaecc2b8b17342b1691f868851d47455198bdac188385d718e29770942562
   LUNAFOX_SHARED_DATA_VOLUME_BIND: lunafox_data:/opt/lunafox:rw
-  ENGINE_INSTALL_REGISTRY: docker.io
+  ENGINE_INSTALL_REGISTRY: ${ENGINE_INSTALL_REGISTRY:-docker.io}
   ENGINE_PACKAGE_CACHE_ROOT: /opt/lunafox/engine-packages
   WORKFLOW_DEFINITIONS_ROOT: /usr/local/share/lunafox/workflows
   WORDLISTS_BASE_PATH: /opt/lunafox/wordlists
@@ -42,9 +42,10 @@ x-server-env: &id002
   TIANQIONG_AI_DATA_ROOT: /opt/lunafox/ai
   TIANQIONG_AI_SKILLS_ROOT: /usr/local/share/lunafox/skills
   TIANQIONG_AI_ENCRYPTION_KEY_FILE: /run/secrets/ai_encryption_key
+  TIANQIONG_AI_SANDBOX_FALLBACK: ${SKYSHIELD_AI_SANDBOX_FALLBACK:-}
   SKYSHIELD_FIRMWARE_DATA_DIR: /opt/skyshield/firmware
   SKYSHIELD_FIRMWARE_DATA_VOLUME: tianqiong_firmware_data
-  SKYSHIELD_FIRMWARE_WORKER_IMAGE: docker.io/solder110/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+  SKYSHIELD_FIRMWARE_WORKER_IMAGE: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
   HTTP_PROXY: ${SKYSHIELD_HTTP_PROXY:-}
   HTTPS_PROXY: ${SKYSHIELD_HTTPS_PROXY:-${SKYSHIELD_HTTP_PROXY:-}}
   NO_PROXY: localhost,127.0.0.1,::1,postgres,redis,loki,server,frontend,agent
@@ -103,7 +104,7 @@ services:
       init:
         condition: service_completed_successfully
   migrate:
-    image: docker.io/solder110/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     entrypoint:
     - /usr/local/bin/server
     command:
@@ -116,13 +117,15 @@ services:
     volumes:
     - secrets:/run/secrets:ro
   volume-preflight:
-    image: docker.io/solder110/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     entrypoint:
     - /usr/local/bin/tianqiong-volume-preflight
+    security_opt:
+    - label=disable
     volumes:
     - /var/run/docker.sock:/var/run/docker.sock:ro
   bootstrap:
-    image: docker.io/solder110/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     environment:
       SKYSHIELD_DEPLOYMENT_MODE: docker
       SKYSHIELD_UPDATE_MAINTENANCE_FILE: /run/skyshield-updater/maintenance
@@ -141,11 +144,11 @@ services:
       OAST_DNS_LISTEN: ${OAST_DNS_LISTEN:-}
       OAST_DNS_ZONE: ${OAST_DNS_ZONE:-}
       OAST_DNS_ANSWER_IP: ${OAST_DNS_ANSWER_IP:-}
-      RELEASE_VERSION: 0.1.3
+      RELEASE_VERSION: 0.1.4
       AGENT_VERSION: 0.0.1-alpha.229
       AGENT_IMAGE_REF: docker.io/yyhuni/lunafox-agent@sha256:a0dbaecc2b8b17342b1691f868851d47455198bdac188385d718e29770942562
       LUNAFOX_SHARED_DATA_VOLUME_BIND: lunafox_data:/opt/lunafox:rw
-      ENGINE_INSTALL_REGISTRY: docker.io
+      ENGINE_INSTALL_REGISTRY: ${ENGINE_INSTALL_REGISTRY:-docker.io}
       ENGINE_PACKAGE_CACHE_ROOT: /opt/lunafox/engine-packages
       WORKFLOW_DEFINITIONS_ROOT: /usr/local/share/lunafox/workflows
       WORDLISTS_BASE_PATH: /opt/lunafox/wordlists
@@ -183,8 +186,10 @@ services:
   server:
     restart: unless-stopped
     logging: *id001
-    image: docker.io/solder110/skyshield-server:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-server:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     environment: *id002
+    security_opt:
+    - label=disable
     ports:
     - 8899:8899/tcp
     volumes:
@@ -215,7 +220,7 @@ services:
   frontend:
     restart: unless-stopped
     logging: *id001
-    image: docker.io/solder110/skyshield-frontend:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-frontend:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     environment:
       API_HOST: server
     depends_on:
@@ -231,7 +236,7 @@ services:
       timeout: 5s
       retries: 30
   cert-init:
-    image: docker.io/solder110/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     entrypoint:
     - /usr/local/bin/lunafox-cert-init
     environment:
@@ -241,7 +246,7 @@ services:
   nginx:
     restart: unless-stopped
     logging: *id001
-    image: docker.io/solder110/skyshield-nginx:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-nginx:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     ports:
     - 0.0.0.0:${PUBLIC_PORT:-8443}:443
     volumes:
@@ -260,6 +265,8 @@ services:
     container_name: tianqiong-agent
     hostname: tianqiong-agent
     stop_grace_period: 30s
+    security_opt:
+    - label=disable
     environment:
       AGENT_CONTROL_URL: http://server:9090
       AGENT_BOOTSTRAP_CREDENTIALS_PATH: /var/lib/lunafox-agent/bootstrap.json
@@ -270,7 +277,7 @@ services:
       LUNAFOX_SHARED_DATA_VOLUME_BIND: lunafox_data:/opt/lunafox:rw
       LUNAFOX_ENGINE_EXECUTION_VOLUME: lunafox_engine_execution
       LUNAFOX_ENGINE_EXECUTION_ROOT: /var/lib/lunafox/engine-execution
-      ENGINE_INSTALL_REGISTRY: docker.io
+      ENGINE_INSTALL_REGISTRY: ${ENGINE_INSTALL_REGISTRY:-docker.io}
     volumes:
     - /var/run/docker.sock:/var/run/docker.sock
     - shared_data:/opt/lunafox
@@ -282,14 +289,14 @@ services:
       server:
         condition: service_healthy
   init:
-    image: docker.io/solder110/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     entrypoint:
     - /usr/local/bin/skyshield-release-init
     volumes:
     - secrets:/run/skyshield-secrets
     - configuration:/opt/skyshield/config
   firmware-worker:
-    image: docker.io/solder110/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.3}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     profiles:
     - tools
     network_mode: none

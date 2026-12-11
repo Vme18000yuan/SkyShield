@@ -842,7 +842,7 @@ func buildDependencies(infra *infra, cfg *config.Config) (*deps, error) {
 	workbenchRunCleanup := workbenchwiring.NewWorkbenchRunDeletionController(workbenchStore, aiRoot, aiTaskRuntime.TaskStorageInUse)
 	workbenchFacade.RunCleanup = workbenchRunCleanup
 	workbenchHandler := &workbenchhandler.Handler{App: workbenchFacade}
-	intranetFacade := intranetwiring.NewIntranetApplicationService(infra.db, mcpFacade.Resolve, mcpConnector)
+	intranetFacade := intranetwiring.NewIntranetApplicationService(infra.db)
 	intranetController := &intranetapp.Controller{Store: intranetFacade.Store, Scanner: intranetFacade.Scanner, Log: func(message string, err error) { log.Printf("%s: %v", message, err) }}
 	intranetHandler := &intranethandler.Handler{App: intranetFacade}
 	auditResolver, intranetResolver := workbenchinfra.Resolver(workbenchStore), intranetinfra.Resolver(intranetFacade)

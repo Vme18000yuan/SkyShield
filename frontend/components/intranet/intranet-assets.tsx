@@ -37,6 +37,7 @@ function IntranetAssetViews({ id, graph, refreshing, onRefresh, onShowList }: {
 }) {
   const t = useTranslations("intranet.assets")
   const coverage = useTranslations("aiTasks.coverageGraph")
+  const locale = useLocale()
   const [mode, setMode] = useState<"graph" | "tree">("graph")
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
@@ -74,6 +75,11 @@ function IntranetAssetViews({ id, graph, refreshing, onRefresh, onShowList }: {
           </Button>
         </div>
       </div>
+      <p className="text-xs text-muted-foreground" role="status">
+        {graph.inventorySource
+          ? t("snapshot", { time: new Date(graph.inventorySource.finishedAt).toLocaleString(locale) })
+          : t("awaitingSnapshot")}
+      </p>
       {data.truncated && (
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span>{t("truncated")}</span>

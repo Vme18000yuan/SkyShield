@@ -20,6 +20,12 @@ func (c *Controller) Start(ctx context.Context) {
 		c.done = make(chan struct{})
 		go func() {
 			defer close(c.done)
+			maintenance := make(chan struct{})
+			go func() {
+				defer close(maintenance)
+				c.reconcile(ctx)
+			}()
+			defer func() { <-maintenance }()
 			ticker := time.NewTicker(2 * time.Second)
 			defer ticker.Stop()
 			for {
@@ -40,6 +46,28 @@ func (c *Controller) Start(ctx context.Context) {
 		}()
 	})
 }
+
+func (c *Controller) reconcile(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := c.Store.ExpireScans(check)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			c.log("reconcile intranet scan leases", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func (c *Controller) Done() <-chan struct{} { return c.done }
 func (c *Controller) Wait(ctx context.Context) error {
 	if c.done == nil {
@@ -75,7 +103,9 @@ func (c *Controller) execute(parent context.Context, p Project, scan Scan) {
 				mu.Lock()
 				current := phase
 				mu.Unlock()
-				ok, e := c.Store.RenewScan(ctx, scan, current)
+				check, release := context.WithTimeout(ctx, 5*time.Second)
+				ok, e := c.Store.RenewScan(check, scan, current)
+				release()
 				if e != nil || !ok {
 					cancel()
 					return

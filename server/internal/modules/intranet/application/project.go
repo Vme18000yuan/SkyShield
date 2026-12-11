@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -23,7 +22,6 @@ var (
 	ErrForbidden    = errors.New("需要分析员或管理员权限")
 	ErrConflict     = errors.New("请求编号已用于不同参数")
 	ErrScopeChanged = errors.New("项目配置已更改，请重新打开后再试")
-	ErrDomainBound  = errors.New("该 BloodHound 连接的域已绑定其他项目")
 	ErrBusy         = errors.New("项目仍有正在执行的任务")
 	ErrUnavailable  = errors.New("执行工具未配置或不可用")
 )
@@ -41,22 +39,19 @@ type Project struct {
 	TargetInputs     json.RawMessage `json:"targetInputs,omitempty" gorm:"column:target_inputs"`
 	Ports            json.RawMessage `json:"ports"`
 	BasePorts        json.RawMessage `json:"-" gorm:"column:base_ports"`
-	BloodhoundMCPID  string          `json:"bloodhoundMcpId" gorm:"column:bloodhound_mcp_id"`
-	DomainSID        string          `json:"domainSid" gorm:"column:domain_sid"`
 	HostCount        int64           `json:"hostCount"`
 	ServiceCount     int64           `json:"serviceCount"`
 	FindingCount     int64           `json:"findingCount"`
+	ActiveScanCount  int64           `json:"activeScanCount"`
 	CreatedAt        time.Time       `json:"createdAt"`
 }
 type CreateProject struct {
-	DisplayName     string   `json:"displayName"`
-	Description     string   `json:"description"`
-	OrganizationID  int      `json:"organizationId"`
-	CIDRs           []string `json:"cidrs"`
-	TargetInputs    []string `json:"targetInputs,omitempty"`
-	Ports           []int    `json:"ports"`
-	BloodhoundMCPID string   `json:"bloodhoundMcpId"`
-	DomainSID       string   `json:"domainSid"`
+	DisplayName    string   `json:"displayName"`
+	Description    string   `json:"description"`
+	OrganizationID int      `json:"organizationId"`
+	CIDRs          []string `json:"cidrs"`
+	TargetInputs   []string `json:"targetInputs,omitempty"`
+	Ports          []int    `json:"ports"`
 }
 
 type ProjectScope struct {
@@ -74,17 +69,11 @@ type UpdateProjectScope struct {
 }
 
 type ProjectSettings struct {
-	Description     string `json:"description"`
-	BloodhoundMCPID string `json:"bloodhoundMcpId"`
-	DomainSID       string `json:"domainSid"`
+	Description string `json:"description"`
 }
 
 func (p Project) Settings() ProjectSettings {
-	return ProjectSettings{Description: p.Description, BloodhoundMCPID: p.BloodhoundMCPID, DomainSID: p.DomainSID}
-}
-
-func (s ProjectSettings) SameBinding(other ProjectSettings) bool {
-	return s.BloodhoundMCPID == other.BloodhoundMCPID && s.DomainSID == other.DomainSID
+	return ProjectSettings{Description: p.Description}
 }
 
 func (p Project) Scope() ProjectScope {
@@ -120,30 +109,18 @@ func NormalizeProject(in CreateProject) (CreateProject, error) {
 	if err != nil {
 		return in, err
 	}
-	settings := ProjectSettings{Description: in.Description, BloodhoundMCPID: in.BloodhoundMCPID, DomainSID: in.DomainSID}
+	settings := ProjectSettings{Description: in.Description}
 	if err := settings.normalize(); err != nil {
 		return in, err
 	}
-	in.Description, in.DomainSID = settings.Description, settings.DomainSID
+	in.Description = settings.Description
 	return in, nil
 }
 
-var projectDomainSID = regexp.MustCompile(`^S-1-5-21-[0-9]{1,10}-[0-9]{1,10}-[0-9]{1,10}$`)
-
 func (s *ProjectSettings) normalize() error {
 	s.Description = strings.TrimSpace(s.Description)
-	s.DomainSID = strings.TrimSpace(s.DomainSID)
 	if utf8.RuneCountInString(s.Description) > 4000 || strings.ContainsRune(s.Description, 0) {
 		return fmt.Errorf("%w：备注最多 4000 个字符，不能包含空字符", ErrInvalid)
-	}
-	if (s.BloodhoundMCPID == "") != (s.DomainSID == "") {
-		return fmt.Errorf("%w：BloodHound 连接和域 SID 需同时选择", ErrInvalid)
-	}
-	if s.BloodhoundMCPID != "" && !ValidID(s.BloodhoundMCPID) {
-		return ErrInvalid
-	}
-	if s.DomainSID != "" && !projectDomainSID.MatchString(s.DomainSID) {
-		return fmt.Errorf("%w：域 SID 格式无效", ErrInvalid)
 	}
 	return nil
 }

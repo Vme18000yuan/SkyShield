@@ -3,7 +3,6 @@ package application
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -46,17 +45,5 @@ func TestProjectScopeCannotExpandOrInjectTargets(t *testing.T) {
 	}
 	if _, e = NormalizePorts([]int{0, 80}); e == nil {
 		t.Fatal("invalid port accepted")
-	}
-}
-func TestDirectoryImportRejectsForeignAndUnattributedObjects(t *testing.T) {
-	sid := "S-1-5-21-1-2-3"
-	valid := `{"meta":{"type":"users","version":6,"count":1},"data":[{"ObjectIdentifier":"S-1-5-21-1-2-3-1000","Properties":{"domainsid":"S-1-5-21-1-2-3"}}]}`
-	if e := ValidateDirectoryUpload("users.json", []byte(valid), sid); e != nil {
-		t.Fatal(e)
-	}
-	for _, bad := range []string{strings.ReplaceAll(valid, sid, "S-1-5-21-4-5-6"), strings.Replace(valid, `"count":1`, `"count":2`, 1), `{"nodes":[]}`, strings.Replace(valid, `"type":"users"`, `"type":"azure"`, 1)} {
-		if e := ValidateDirectoryUpload("data.json", []byte(bad), sid); e == nil {
-			t.Fatal("invalid or foreign upload accepted")
-		}
 	}
 }

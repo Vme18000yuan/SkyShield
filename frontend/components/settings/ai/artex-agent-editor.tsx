@@ -597,7 +597,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
           <p className="text-muted-foreground">审计范围由所选项目和版本确定。这里只执行静态源码审计；无法验证的运行时条件会记录在报告中。</p></>}
         </div>
       </TabsContent>}
-      {intranetAgent && <TabsContent value="network-capabilities" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4"><div className="grid gap-3 text-sm"><p>network_scope 读取组织与项目范围；network_scan 执行 fscan 测绘、服务检查或 BloodHound 同步；network_scan_status 跟踪执行状态。</p><p>network_evidence 与 network_directory 读取观测和域关系；report_finding 登记有证据支持的发现；network_report 保存评估报告。</p><p className="text-muted-foreground">在 MCP 中启用 BloodHound 连接，再创建内网项目并绑定域 SID。项目约束实际使用的连接和域范围。</p></div></TabsContent>}
+      {intranetAgent && <TabsContent value="network-capabilities" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4"><div className="grid gap-3 text-sm"><p>network_scope 读取组织与项目范围；network_scan 执行 fscan 测绘、服务检查；network_scan_status 跟踪执行状态。</p><p>network_evidence 读取观测证据；report_finding 登记有证据支持的发现；network_report 保存评估报告。</p></div></TabsContent>}
       {/* MCP 可见性 */}
       <TabsContent value="mcp" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <p className="text-muted-foreground mb-3 text-xs">勾选此 Agent 可见的 MCP 服务器。</p>

@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import datetime
 import fcntl
+import http.client
 import importlib.util
 import json
 import os
@@ -12,19 +13,22 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import ssl
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
 
-from release_source import COMPONENTS, REPOSITORY, latest_release_tag, published_images
+from release_source import COMPONENTS, REPOSITORY, latest_release_tag, published_image, published_images, resolve_registry
 
 ROOT = Path(__file__).resolve().parent.parent
 MODE = None
 STATE = None
 PORTABLE = False
 PORTABLE_CONFIG = {}
+FIRMWARE_POLICY = None
 ACTIVE = {"queued", "preparing", "backing_up", "updating", "restarting", "verifying"}
 SECRET_NAMES = ("db_password", "jwt_secret", "ai_encryption_key")
 
@@ -107,6 +111,18 @@ def command(args, *, cwd=None, env=None, output=None, log=None, timeout=1800):
         return stdout.strip() if stdout else ""
 
 
+_DEFAULT_COMMAND = command
+
+
+def docker_server_major():
+    try:
+        raw = command(["docker", "version", "--format", "{{.Server.Version}}"], timeout=10)
+    except (RuntimeError, OSError):
+        return 26
+    match = re.match(r"^(\d+)\.", raw.strip())
+    return int(match.group(1)) if match else 26
+
+
 def compose(*, base_only=False):
     if PORTABLE:
         path = STATE / "compose.runtime.json"
@@ -125,11 +141,13 @@ def compose(*, base_only=False):
     return args
 
 
-def container(service, *, base_only=False):
+def _inspect_container(service, *, base_only=False, allow_missing=False):
     if PORTABLE:
         ids = command(["docker", "ps", "--all", "--quiet", "--filter", "label=com.docker.compose.project=tianqiong", "--filter", "label=com.docker.compose.service=" + service], timeout=15).splitlines()
     else:
         ids = command(compose(base_only=base_only) + ["ps", "--all", "--quiet", service], timeout=15).splitlines()
+    if allow_missing and not ids:
+        return None
     if len(ids) != 1:
         raise RuntimeError(f"当前目录没有唯一的 Docker 服务容器：{service}。")
     info = json.loads(command(["docker", "inspect", ids[0]], timeout=15))[0]
@@ -144,6 +162,14 @@ def container(service, *, base_only=False):
     if not directory_label or Path(directory_label).resolve() != ROOT:
         raise RuntimeError("Docker 容器属于其他部署目录。请在原部署目录运行脚本。")
     return info
+
+
+def container(service, *, base_only=False):
+    return _inspect_container(service, base_only=base_only, allow_missing=False)
+
+
+def optional_container(service, *, base_only=False):
+    return _inspect_container(service, base_only=base_only, allow_missing=True)
 
 
 def select_mode(explicit):
@@ -188,10 +214,12 @@ def current_revision():
     if MODE == "local":
         revision = local_revision()
     else:
-        revisions = {
-            (container(name)["Config"].get("Labels") or {}).get("org.opencontainers.image.revision", "")
-            for name in COMPONENTS
-        }
+        revisions = set()
+        for name in COMPONENTS:
+            info = optional_container(name) if name == "bootstrap" else container(name)
+            if info is None:
+                continue
+            revisions.add((info["Config"].get("Labels") or {}).get("org.opencontainers.image.revision", ""))
         revision = revisions.pop() if len(revisions) == 1 else ""
     return revision if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{40}", revision) else ""
 
@@ -388,6 +416,7 @@ def bridge_portable_maintenance(log, cleanup):
 
 def preflight(log):
     secret_dir = ROOT / ".local/secrets"
+    docker_root = None
     if MODE == "local":
         deployment = native()
         if not (deployment.PGDATA / "PG_VERSION").is_file() or not deployment.BIN.is_dir():
@@ -404,6 +433,7 @@ def preflight(log):
         info = json.loads(command(["docker", "info", "--format", "{{json .}}"], timeout=15))
         if info.get("OSType") != "linux" or info.get("Architecture") not in ("x86_64", "amd64"):
             raise RuntimeError("SkyShield 发布镜像目前仅支持 Linux amd64。")
+        docker_root = info.get("DockerRootDir")
         for service in ("postgres", "redis", "loki", "agent"):
             command(["docker", "image", "inspect", container(service)["Image"]], log=log, timeout=30)
     for name in SECRET_NAMES:
@@ -418,6 +448,13 @@ def preflight(log):
         raise RuntimeError("无法验证现有数据库。请使用原部署配置启动 PostgreSQL 后重试。") from error
     if shutil.disk_usage(ROOT).free < database_bytes + 10 * 1024**3:
         raise RuntimeError("磁盘可用空间不足以保存数据库备份并预留 10 GiB。")
+    if docker_root and os.path.isdir(docker_root):
+        try:
+            if os.stat(docker_root).st_dev != os.stat(ROOT).st_dev:
+                if shutil.disk_usage(docker_root).free < 4 * 1024**3:
+                    raise RuntimeError(f"Docker 镜像存储目录 {docker_root} 可用空间不足 4 GiB，请先清理磁盘后重试。")
+        except OSError:
+            pass
     ensure_idle(log)
 
 
@@ -466,7 +503,12 @@ def backup_database(destination, log):
             if source.is_file():
                 shutil.copy2(source, destination / name)
     else:
-        private_json(destination / "previous-images.json", {name: container(name)["Image"] for name in COMPONENTS})
+        previous_images = {}
+        for name in COMPONENTS:
+            info = optional_container(name) if name == "bootstrap" else container(name)
+            if info is not None:
+                previous_images[name] = info["Image"]
+        private_json(destination / "previous-images.json", previous_images)
         override = STATE / "compose.release.json"
         if override.is_file():
             shutil.copy2(override, destination / override.name)
@@ -492,37 +534,185 @@ def prepare_portable_runtime(target, log, *, compose_file=None, destination=None
     # would append an old/default published port instead of replacing it.
     env = dict(os.environ, SKYSHIELD_IMAGE_TAG=target["tag"])
     spec = json.loads(command(["docker", "compose", "--env-file", "/dev/null", "--project-name", "tianqiong", "-f", compose_file or ROOT / "compose.release.yaml", "--profile", "tools", "config", "--format", "json"], env=env))
+    retained_env = PORTABLE_CONFIG.get("environment", {})
     for name, service in spec["services"].items():
         component = "bootstrap" if name in ("init", "migrate", "cert-init", "volume-preflight", "bootstrap") else name
         if component in target["images"]:
             service["image"] = target["images"][component]
         if name in ("server", "bootstrap", "migrate", "cert-init"):
-            service.setdefault("environment", {}).update(PORTABLE_CONFIG.get("environment", {}))
+            service.setdefault("environment", {}).update(retained_env)
+        if name == "agent" and retained_env.get("ENGINE_INSTALL_REGISTRY"):
+            service.setdefault("environment", {})["ENGINE_INSTALL_REGISTRY"] = retained_env["ENGINE_INSTALL_REGISTRY"]
         if name in PORTABLE_CONFIG.get("ports", {}):
             service["ports"] = PORTABLE_CONFIG["ports"][name]
-        if name in ("server", "bootstrap", "migrate"):
+        if name in ("server", "bootstrap", "migrate") and "firmware-worker" in target["images"]:
             service.setdefault("environment", {})["SKYSHIELD_FIRMWARE_WORKER_IMAGE"] = target["images"]["firmware-worker"]
     for name, aliases in PORTABLE_CONFIG.get("extraNetworks", {}).items():
         spec.setdefault("networks", {})[name] = {"name": name, "external": True}
         spec["services"]["server"].setdefault("networks", {})[name] = {"aliases": aliases}
-    spec.setdefault("volumes", {})["update_state"] = {"name": "tianqiong_update_state", "external": True}
-    spec["services"]["server"].setdefault("volumes", []).append({
-        "type": "volume", "source": "update_state", "target": "/run/skyshield-updater", "read_only": True,
-        "volume": {"subpath": "source/.local/updater/socket"},
-    })
+    if docker_server_major() >= 26:
+        spec.setdefault("volumes", {})["update_state"] = {"name": "tianqiong_update_state", "external": True}
+        spec["services"]["server"].setdefault("volumes", []).append({
+            "type": "volume", "source": "update_state", "target": "/run/skyshield-updater", "read_only": True,
+            "volume": {"subpath": "source/.local/updater/socket"},
+        })
+    else:
+        print("提示：检测到宿主机 Docker Engine < 26，跳过 volume.subpath 挂载并改用维护标记桥接模式。", flush=True)
     destination = destination or STATE / "compose.runtime.json"
     private_json(destination, spec)
     command(["docker", "compose", "--project-name", "tianqiong", "-f", destination, "config", "--quiet"], log=log, timeout=30)
 
 
+def has_local_firmware_worker():
+    try:
+        server = optional_container("server")
+        if server is not None:
+            for item in server["Config"].get("Env", []):
+                if item.startswith("SKYSHIELD_FIRMWARE_WORKER_IMAGE="):
+                    ref = item.partition("=")[2].strip()
+                    if ref:
+                        try:
+                            command(["docker", "image", "inspect", ref], timeout=10)
+                            return True
+                        except RuntimeError:
+                            pass
+                    break
+        ids = command(["docker", "images", "--quiet", "--filter", "reference=*skyshield-firmware-worker*"], timeout=10).splitlines()
+        return bool([item for item in ids if item.strip()])
+    except (RuntimeError, OSError):
+        return False
+
+
+def should_pull_firmware():
+    explicit = FIRMWARE_POLICY
+    if explicit is None:
+        raw = os.environ.get("SKYSHIELD_PREPULL_FIRMWARE", "").strip().lower()
+        if raw in ("1", "true", "yes"):
+            explicit = True
+        elif raw in ("0", "false", "no"):
+            explicit = False
+    major = docker_server_major()
+    if explicit is True:
+        if major < 26:
+            raise RuntimeError("固件安全工作台需要 Docker Engine 26 或更高版本（当前检测到 " + str(major) + ".x）。")
+        return True
+    if explicit is False or major < 26:
+        return False
+    return has_local_firmware_worker()
+
+
+def _load_deploy_pull():
+    path = Path(__file__).with_name("deploy-pull.py")
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("deploy_pull", path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _socket_puller_ready():
+    if os.environ.get("SKYSHIELD_PULL_BACKEND", "auto").strip().lower() == "cli":
+        return None, None
+    if command is not _DEFAULT_COMMAND:
+        return None, None
+    sock_path = os.environ.get("SKYSHIELD_DOCKER_SOCK_INTERNAL") or "/var/run/docker.sock"
+    try:
+        mode = os.stat(sock_path).st_mode
+    except OSError:
+        return None, None
+    if not stat.S_ISSOCK(mode) or not os.access(sock_path, os.R_OK | os.W_OK):
+        return None, None
+    return _load_deploy_pull(), sock_path
+
+
+def _parse_int_env(name, default, low, high):
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except ValueError:
+        return default
+    return max(low, min(high, value))
+
+
+def pull_images_with_progress(items, label, log, *, platform="linux/amd64"):
+    deduped = []
+    seen = set()
+    for name, ref in items:
+        if ref and ref not in seen:
+            seen.add(ref)
+            deduped.append((name, ref))
+    if not deduped:
+        return
+    puller, sock_path = _socket_puller_ready()
+    if puller is not None and sock_path:
+        progress = os.environ.get("SKYSHIELD_PULL_PROGRESS", "auto").strip().lower()
+        if progress == "auto":
+            progress = "tty" if (sys.stderr.isatty() and os.environ.get("TERM", "dumb") != "dumb") else "plain"
+        if progress not in ("tty", "plain", "raw"):
+            progress = "plain"
+        width = _parse_int_env("COLUMNS", 100, 40, 240)
+        concurrency = _parse_int_env("SKYSHIELD_PULL_CONCURRENCY", 2, 1, 6)
+        attempts = _parse_int_env("SKYSHIELD_PULL_ATTEMPTS", 3, 1, 20)
+        idle_timeout = _parse_int_env("SKYSHIELD_PULL_IDLE_TIMEOUT", 300, 0, 86400)
+        log_dir = STATE if STATE and STATE.is_dir() else None
+        fd, pull_log_path = tempfile.mkstemp(prefix=".pull-", suffix=".log", dir=log_dir)
+        os.close(fd)
+        try:
+            supervisor = puller.PullSupervisor(
+                socket_path=sock_path,
+                images=[ref for _, ref in deduped],
+                label=label,
+                mode=progress,
+                width=width,
+                concurrency=concurrency,
+                attempts=attempts,
+                idle_timeout=idle_timeout,
+                retry_delay=5.0,
+                log_path=pull_log_path,
+                platform=platform,
+            )
+            ok = supervisor.run()
+            if log is not None:
+                try:
+                    data = Path(pull_log_path).read_bytes()
+                    if data:
+                        log.write(data)
+                        log.flush()
+                except OSError:
+                    pass
+            if not ok:
+                raise RuntimeError(f"拉取{label}失败，请查看更新日志并检查网络或镜像仓库。")
+            return
+        finally:
+            Path(pull_log_path).unlink(missing_ok=True)
+    for name, ref in deduped:
+        print(f"准备 {name} 镜像。", flush=True)
+        ensure_image(ref, log)
+
+
 def prepare_images(target, log):
     target["images"] = published_images(target["revision"])
+    pull_names = list(COMPONENTS)
     if PORTABLE:
-        from release_source import published_image
-        target["images"]["firmware-worker"] = published_image("firmware-worker", target["revision"])
-    for name, image in target["images"].items():
-        print(f"准备 {name} 镜像。", flush=True)
-        ensure_image(image, log)
+        pull_fw = should_pull_firmware()
+        try:
+            target["images"]["firmware-worker"] = published_image("firmware-worker", target["revision"])
+        except RuntimeError:
+            if pull_fw:
+                raise
+            reg = resolve_registry()
+            target["images"]["firmware-worker"] = f"{reg}/skyshield-firmware-worker:sha-{target['revision'][:12]}"
+            print("提示：未获取到新版固件镜像摘要，跳过固件镜像预拉取。", flush=True)
+        if pull_fw:
+            pull_names.append("firmware-worker")
+        else:
+            print("跳过固件安全分析镜像预拉取（本机未启用固件工作台；后续可运行 ./deploy.sh pull-firmware 或 ./update.sh --with-firmware）。", flush=True)
+    target["requiredImages"] = list(pull_names)
+    pull_images_with_progress([(name, target["images"][name]) for name in pull_names], "应用镜像", log, platform="linux/amd64")
+    for name in pull_names:
+        image = target["images"][name]
         info = json.loads(command(["docker", "image", "inspect", image], timeout=15))[0]
         if (info["Os"], info["Architecture"]) != ("linux", "amd64") or (info["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") != target["revision"]:
             raise RuntimeError("拉取的 Docker 镜像与发布源码不匹配。")
@@ -576,16 +766,52 @@ def prepare_runtime_images(target, network_enabled, log):
                 if spec["services"][name]["image"] != target["images"][name]:
                     raise RuntimeError(f"本地 Compose 配置覆盖了 {name} 的发布镜像，请先处理该覆盖后再升级。")
         known = set(target["images"].values())
+        dep_items = []
         for name, service in spec["services"].items():
             image = service.get("image")
-            if PORTABLE and name in (*COMPONENTS, "init", "migrate", "cert-init", "volume-preflight"):
+            if PORTABLE and name in (*COMPONENTS, "init", "migrate", "cert-init", "volume-preflight", "firmware-worker"):
                 continue  # The verified digest replaces this tag at cutover.
             if image and image not in known:
-                print(f"准备依赖服务 {name} 的镜像。", flush=True)
-                ensure_image(image, log)
+                dep_items.append((f"依赖服务 {name}", image))
                 known.add(image)
+        if dep_items:
+            pull_images_with_progress(dep_items, "依赖服务镜像", log, platform="linux/amd64")
         if PORTABLE:
             prepare_portable_runtime(target, log, compose_file=stage / "compose.release.yaml", destination=STATE / "compose.next.json")
+
+
+def probe_nginx_ready(info):
+    if info["State"].get("Health"):
+        return info["State"]["Health"].get("Status") == "healthy"
+    host = "127.0.0.1"
+    port = None
+    bindings = (info.get("HostConfig", {}).get("PortBindings") or {}).get("443/tcp") or []
+    for binding in bindings:
+        if binding.get("HostPort"):
+            port = int(binding["HostPort"])
+            bind_ip = (binding.get("HostIp") or "").strip()
+            if bind_ip and bind_ip not in ("0.0.0.0", "::", "[::]"):
+                host = bind_ip
+            break
+    if port is None and info.get("HostConfig", {}).get("NetworkMode") == "host":
+        raw_port = PORTABLE_CONFIG.get("environment", {}).get("PUBLIC_PORT") or os.environ.get("PUBLIC_PORT") or "8443"
+        try:
+            port = int(raw_port)
+        except ValueError:
+            port = 8443
+    if port is None:
+        return True
+    context = ssl._create_unverified_context()
+    conn = http.client.HTTPSConnection(host, port, timeout=5, context=context)
+    try:
+        conn.request("GET", "/health")
+        resp = conn.getresponse()
+        resp.read(256)
+        return 200 <= resp.status < 500
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
 
 
 def verify_runtime(target, log):
@@ -596,9 +822,10 @@ def verify_runtime(target, log):
                 or not deployment.http_ready(deployment.FRONTEND_PORT, "/")):
             raise RuntimeError("本地服务健康检查或源码版本检查未通过。")
         return
-    expected = {name: json.loads(command(["docker", "image", "inspect", image], timeout=15))[0]["Id"]
-                for name, image in target["images"].items()}
-    deadline = time.monotonic() + 180
+    required = target.get("requiredImages") or list(target["images"].keys())
+    expected = {name: json.loads(command(["docker", "image", "inspect", target["images"][name]], timeout=15))[0]["Id"]
+                for name in required}
+    deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
         healthy = True
         for name in COMPONENTS:
@@ -606,6 +833,8 @@ def verify_runtime(target, log):
             state = info["State"]
             if name == "bootstrap":
                 healthy &= state["Status"] == "exited" and state["ExitCode"] == 0
+            elif name == "nginx":
+                healthy &= state["Running"] and probe_nginx_ready(info)
             else:
                 healthy &= state["Running"] and state.get("Health", {}).get("Status", "healthy") == "healthy"
             healthy &= info["Image"] == expected[name]
@@ -719,6 +948,8 @@ def install(target, previous, running, network_enabled):
             verify_runtime(target, log)
             private_json(STATE / "installed.json", {"revision": target["revision"], "version": target["version"], "installedAt": now(), "mode": MODE})
             set_stage(operation, folder, "succeeded", f"升级完成：SkyShield {target['tag']}。备份位于 {folder}")
+            if MODE == "docker":
+                print("提示：如需释放旧版本镜像占用的磁盘空间，可按需运行 docker image prune。", flush=True)
             try:
                 prune_frontend_builds(folder)
                 prune_successful_backups(folder)
@@ -773,10 +1004,11 @@ def acknowledge_recovery():
         if not records:
             raise RuntimeError("没有需要确认的恢复操作。")
         if PORTABLE:
-            info = container("server")
-            shared_marker = any(m.get("Name") == "tianqiong_update_state" and m.get("Destination") == "/run/skyshield-updater" for m in info.get("Mounts", []))
-            if info["State"].get("Running") and not shared_marker:
-                command(["docker", "exec", "--user", "0", info["Id"], "rm", "-f", "/run/skyshield-updater/maintenance"], timeout=15)
+            info = optional_container("server")
+            if info is not None:
+                shared_marker = any(m.get("Name") == "tianqiong_update_state" and m.get("Destination") == "/run/skyshield-updater" for m in info.get("Mounts", []))
+                if info["State"].get("Running") and not shared_marker:
+                    command(["docker", "exec", "--user", "0", info["Id"], "rm", "-f", "/run/skyshield-updater/maintenance"], timeout=15)
         for path, record in records:
             retire_legacy_daemon(path.parent)
             record.update(status="failed", message="管理员已确认恢复，可以重新升级。", updatedAt=now(), recoveryAcknowledgedAt=now())
@@ -790,13 +1022,22 @@ def interrupt(_signal, _frame):
 
 
 def main():
-    global MODE, STATE
+    global MODE, STATE, FIRMWARE_POLICY
     parser = argparse.ArgumentParser(prog="update.sh", description="在部署主机上安装 SkyShield 最新正式版本。")
     parser.add_argument("action", nargs="?", default="upgrade", metavar="{upgrade,status,acknowledge-recovery}",
                         choices=("upgrade", "apply", "status", "acknowledge-recovery", "serve"))
     parser.add_argument("--mode", choices=("local", "docker"), help="本地或 Docker 部署；省略时自动识别")
     parser.add_argument("--confirm", action="store_true", help="明确确认升级或恢复，无需交互")
+    fw_group = parser.add_mutually_exclusive_group()
+    fw_group.add_argument("--with-firmware", action="store_true", help="便携 Docker 更新时一并拉取/更新固件安全分析镜像")
+    fw_group.add_argument("--without-firmware", action="store_true", help="便携 Docker 更新时跳过固件安全分析镜像拉取")
     args = parser.parse_args()
+    if args.with_firmware:
+        FIRMWARE_POLICY = True
+    elif args.without_firmware:
+        FIRMWARE_POLICY = False
+    else:
+        FIRMWARE_POLICY = None
     if args.action == "serve":
         # A unit created by a previous release can still have this ExecStart.
         # Exit successfully so Restart=on-failure does not schedule more checks.

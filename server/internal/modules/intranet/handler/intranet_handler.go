@@ -2,7 +2,6 @@ package handler
 
 import (
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -27,7 +26,7 @@ func fail(c *gin.Context, e error) {
 		httpdto.NotFound(c, e.Error())
 	case errors.Is(e, app.ErrForbidden):
 		httpdto.Forbidden(c, e.Error())
-	case errors.Is(e, app.ErrBusy), errors.Is(e, app.ErrConflict), errors.Is(e, app.ErrUnavailable), errors.Is(e, app.ErrScopeChanged), errors.Is(e, app.ErrDomainBound):
+	case errors.Is(e, app.ErrBusy), errors.Is(e, app.ErrConflict), errors.Is(e, app.ErrUnavailable), errors.Is(e, app.ErrScopeChanged):
 		httpdto.Conflict(c, e.Error())
 	default:
 		_ = c.Error(e)
@@ -269,6 +268,23 @@ func (h *Handler) Scans(c *gin.Context) {
 	}
 	httpdto.Success(c, gin.H{"scans": out, "totalSize": total})
 }
+func (h *Handler) CancelScans(c *gin.Context) {
+	u, ok := user(c)
+	if !ok {
+		return
+	}
+	id, ok := project(c)
+	if !ok {
+		return
+	}
+	count, e := h.App.Store.CancelScans(c.Request.Context(), u, id)
+	if e != nil {
+		fail(c, e)
+		return
+	}
+	httpdto.Success(c, gin.H{"requestedCount": count})
+}
+
 func (h *Handler) Scan(c *gin.Context) {
 	u, ok := user(c)
 	if !ok {
@@ -305,66 +321,12 @@ func (h *Handler) Graph(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var out *app.DirectoryGraph
-	var e error
-	if c.Param("graph") == "directory" {
-		out, e = h.App.Store.Directory(c.Request.Context(), u, id)
-	} else {
-		out, e = h.App.Topology(c.Request.Context(), u, id)
-	}
+	out, e := h.App.Topology(c.Request.Context(), u, id)
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	httpdto.Success(c, out)
-}
-func (h *Handler) Bloodhound(c *gin.Context) {
-	u, ok := user(c)
-	if !ok {
-		return
-	}
-	id, ok := project(c)
-	if !ok {
-		return
-	}
-	ctx := c.Request.Context()
-	p, e := h.App.Store.GetProject(ctx, u, id, c.Request.Method == http.MethodPost)
-	if e != nil {
-		fail(c, e)
-		return
-	}
-	if c.Request.Method == http.MethodGet {
-		out, e := h.App.Scanner.BloodhoundStatus(ctx, *p)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		httpdto.Success(c, out)
-		return
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, app.MaxDirectoryUpload+1<<20)
-	if e = c.Request.ParseMultipartForm(1 << 20); e != nil {
-		httpdto.BadRequest(c, "上传文件无效或超过 32 MiB")
-		return
-	}
-	defer c.Request.MultipartForm.RemoveAll()
-	file, header, e := c.Request.FormFile("file")
-	if e != nil {
-		httpdto.BadRequest(c, "缺少采集文件")
-		return
-	}
-	defer file.Close()
-	raw, e := io.ReadAll(io.LimitReader(file, app.MaxDirectoryUpload+1))
-	if e != nil {
-		httpdto.BadRequest(c, "文件读取失败")
-		return
-	}
-	out, e := h.App.ImportDirectory(ctx, u, id, c.PostForm("requestId"), header.Filename, raw)
-	if e != nil {
-		fail(c, e)
-		return
-	}
-	httpdto.Created(c, out)
 }
 func (h *Handler) Runs(c *gin.Context) {
 	u, ok := user(c)

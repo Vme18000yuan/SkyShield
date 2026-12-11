@@ -4,17 +4,23 @@
 
 部署环境为 **Ubuntu amd64**，建议配置 **4 核 CPU、16 GB 内存、250 GB 存储**。磁盘用于容器镜像、数据库、固件样本、证据和备份；应根据并发任务与数据保留量扩容。
 
-## v0.1.3 便携镜像部署（全新机器）
+## v0.1.4 便携镜像部署（全新机器，跨 Linux 发行版）
 
-只需 Ubuntu amd64 上的 Docker Engine 28+，无需安装 Compose 插件、Python、OpenSSL 或宿主扫描工具。镜像内的部署器使用 `compose.release.yaml`；运行命令见 [README](../README.md#docker-一键部署)。需要可访问 Docker Hub 和 Sigstore 信任服务。受限网络可为 Docker daemon 配置镜像代理，并通过 `SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 指定容器可达的应用代理地址；不要使用指向宿主回环的 127.0.0.1。代理凭据仅在部署时传入，不写入镜像。默认 HTTPS 8443，反连监听 8899；初始管理员 admin/admin，首次登录后修改。固件 Worker 镜像约 6 GB，首次拉取和后续分析均需预留磁盘空间。
+支持 **Ubuntu、Debian、Kali、CentOS、RHEL、Rocky、AlmaLinux、Fedora** 等主流 `linux/amd64` 发行版，只需安装 **Docker Engine 24+**（启用固件安全工作台需要 **Docker Engine 26+**），无需安装 Compose 插件、Python、OpenSSL 或宿主扫描工具。脚本会自动处理：
 
-持久数据使用 Docker 命名卷；`tianqiong_secrets` 保存首次启动生成的数据库/JWT/AI 密钥，`tianqiong_firmware_data` 保存固件和产物，`lunafox_data` 保存字典及 AI 文件。备份必须包含数据库和这些卷。重启不重新生成密钥。API Key 仅通过运行时界面配置。
+- **SELinux Enforcing 兼容**（CentOS / RHEL / Rocky / AlmaLinux / Fedora）：自动对挂载 `/var/run/docker.sock` 的容器附加 `--security-opt label=disable`，无需关闭宿主机 SELinux。
+- **跨内核 Landlock 兼容**：支持 Linux 5.13+（Ubuntu 22.04 ABI 1 / Debian 12 ABI 2 / Kali & Ubuntu 24.04 ABI 3+）动态协商；对于 CentOS / Rocky / Alma 8/9 等内核未开启 Landlock 的环境，脚本会自动探测并开启 AI 工具沙箱兼容模式（`SKYSHIELD_AI_SANDBOX_FALLBACK=compat`）。
+- **首次部署交互式确认固件 Worker 镜像**：在交互终端首次运行 `./deploy.sh` 且本机未缓存固件镜像时，会询问 `是否同时预下载固件安全分析镜像？[y/N]`（默认 `N` 跳过以提速首次部署；输入 `y` 则本次一并下载；非交互/自动化场景默认跳过，可通过 `--with-firmware` 或 `SKYSHIELD_PREPULL_FIRMWARE=1` 显式开启）。跳过后随时可执行 `./deploy.sh pull-firmware` 和 `./deploy.sh sync-firmware-db` 按需启用。
 
-`deploy.sh` 从 shell 环境读取 `PUBLIC_HOST`、`PUBLIC_PORT`、`OAST_PUBLIC_URL` 和 `SKYSHIELD_IMAGE_TAG`，不读取宿主 `.env`。默认标签为 v0.1.3。部署命令会拉取五个应用镜像，初始化时下载并校验八个扫描引擎的元数据，扫描时按需拉取引擎运行镜像。BloodHound 是可选外部服务，需要使用者配置自己的实例及凭据；不携带开发机的 BloodHound 数据。
+镜像内的部署器使用 `compose.release.yaml`；运行命令见 [README](../README.md#docker-一键部署)。需要可访问 Docker Hub（或通过 `SKYSHIELD_IMAGE_REGISTRY` / `ENGINE_INSTALL_REGISTRY` 指定镜像仓库前缀）和 Sigstore 信任服务。受限网络可为 Docker daemon 配置镜像代理，并通过 `SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 指定容器可达的应用代理地址；不要使用指向宿主回环的 127.0.0.1。代理凭据仅在部署时传入，不写入镜像。默认 HTTPS 8443，反连监听 8899；初始管理员 admin/admin，首次登录后修改。
 
-默认端口是 8443。例如 `PUBLIC_HOST=服务器IP PUBLIC_PORT=3443 sh deploy.sh`，对应访问地址为 `https://服务器IP:3443`。已有便携实例请使用最新版 `update.sh --mode docker` 升级，它会保留现有端口及访问地址。
+持久数据使用 Docker 命名卷；`tianqiong_secrets` 保存首次启动生成的数据库/JWT/AI 密钥，`tianqiong_firmware_data` 保存固件、产物和按需同步的离线 CVE 库，`lunafox_data` 保存字典及 AI 文件。备份必须包含数据库和这些卷。重启不重新生成密钥。API Key 仅通过运行时界面配置。
 
-镜像下载在交互终端中固定单行刷新，显示当前阶段、耗时和实际下载/解压字节；重定向到日志时每 15 秒输出一次摘要。未发现全部镜像层前不显示推算的总百分比。使用 `SKYSHIELD_PULL_PROGRESS=plain` 可强制简洁文本，`raw` 可显示原始逐层日志。完整下载日志保存在 `tianqiong_deploy_logs` 卷，`./deploy.sh pull-logs` 查看最近一次日志。无输出超时仍按 Docker 的真实输出计算，摘要刷新不会掩盖下载停滞。
+`deploy.sh` 从 shell 环境读取 `PUBLIC_HOST`、`PUBLIC_PORT`、`OAST_PUBLIC_URL`、`SKYSHIELD_IMAGE_TAG`、`SKYSHIELD_IMAGE_REGISTRY`、`SKYSHIELD_PULL_CONCURRENCY`、`SKYSHIELD_PREPULL_FIRMWARE`，不读取宿主 `.env`。默认标签为 v0.1.4。部署命令会拉取核心应用镜像，初始化时下载并校验八个扫描引擎的元数据（带 `[i/8]` 进度日志），扫描时按需拉取引擎运行镜像。v0.1.4 已移除 BloodHound CE 集成；从 v0.1.3 及更早版本升级后，请按[移除说明](18-内网工作台设计与实现.md#bloodhound-ce-功能移除)停用旧服务。
+
+默认端口是 8443。例如 `PUBLIC_HOST=服务器IP PUBLIC_PORT=3443 sh deploy.sh`，对应访问地址为 `https://服务器IP:3443`。已有便携实例请使用最新版 `update.sh --mode docker` 升级，它会保留现有端口、访问地址、代理、`TIANQIONG_AI_SANDBOX_FALLBACK` 与 `ENGINE_INSTALL_REGISTRY`。通过 `update.sh` 升级后，后续再执行 `./deploy.sh up` / `restart` / `status` / `pull-firmware` / `sync-firmware-db` 会自动识别 `tianqiong_update_state` 卷中的 `compose.runtime.json` 并沿用已升级版本，不会静默回退到旧版。
+
+镜像下载直接调用 Docker Engine Socket API，在交互终端实时显示每个镜像的进度条、已下载/总字节、百分比、实时速率（MB/s）、ETA 和解压层数；重定向到日志时每 10 秒输出简洁摘要（无 ANSI 控制字符）。使用 `SKYSHIELD_PULL_PROGRESS=plain` 可强制简洁文本，`raw` 可显示原始逐层日志；通过 `SKYSHIELD_PULL_CONCURRENCY=1..6` 可调整并行拉取数（默认 2）。完整下载日志保存在 `tianqiong_deploy_logs` 卷，`./deploy.sh pull-logs` 查看最近一次日志。停滞检测按真实字节/状态变化计算，失败仅针对单个镜像重试。构建发布镜像时推荐使用 `python3 scripts/build-release-images.py --compression zstd` 进行干净的多阶段 `zstd` 构建，避免增量叠加旧镜像层并显著降低下载和解压耗时。
 
 全新部署不挂载源码目录、不调用宿主 Python/OpenSSL，不使用 127.0.0.1:5001 开发镜像仓库。固件 Worker 仅挂载当前样本和当前任务输出的卷子路径，离线执行。
 
@@ -76,7 +82,7 @@ Server 日常启动从本地读取已安装的引擎包，Sigstore 信任资料�
 或 Git 仓库。模型 API 密钥在登录后的模型配置中设置。
 
 从源码构建的 Server 镜像包含与本地部署相同的固定版本 fscan、Impacket、NetExec
-和 BloodHound MCP 适配器。Python 环境在镜像内构建，不复用宿主机虚拟环境。
+适配器。Python 环境在镜像内构建，不复用宿主机虚拟环境。
 常驻容器设置 `unless-stopped` 重启策略，JSON 日志按每份 10 MB、最多 3 份轮转。
 
 ### 本机数据挂载与迁移

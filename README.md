@@ -95,7 +95,7 @@ Ubuntu 本地部署需安装 Go 1.26.10、Node.js 22、pnpm、Python 3、Postgre
 
 ## Docker 一键部署
 
-v0.1.3 支持 **Linux amd64、Docker Engine 28 或更新版本**。全新机器只需 Docker；Compose、证书生成、数据库初始化、默认字典和工具均由镜像提供，不需要本机 Go、Node、Python 或 OpenSSL。
+支持 **Linux amd64（Ubuntu / Debian / Kali / CentOS / RHEL / Rocky / AlmaLinux / Fedora）、Docker Engine 24+（使用固件安全工作台需 Docker 26+）**。全新机器只需 Docker；Compose、证书生成、数据库初始化、默认字典和工具均由镜像提供，不需要本机 Go、Node、Python 或 OpenSSL。脚本会自动兼容 CentOS/RHEL/Rocky/Alma 的 SELinux（`label=disable`）以及未启用 Landlock 内核的 AI 工具兼容模式。
 
 使用本仓库最新的 [deploy.sh](https://raw.githubusercontent.com/Vme18000yuan/SkyShield/main/deploy.sh)（替换服务器 IP）；单独下载该脚本即可，无需下载源码：
 
@@ -108,28 +108,40 @@ PUBLIC_HOST=服务器IP ./deploy.sh
 ./deploy.sh start
 ```
 
-首次部署会预拉取固件分析 Worker，镜像较大。拉取应用镜像或固件镜像时，脚本会监视该阶段的整体输出：默认连续 300 秒没有新输出就结束本次拉取，等待 5 秒后重试，最多尝试 3 次；脚本不限制有输出的下载总时长。多个镜像层同时下载时，只要其他层仍有输出，超时计时就会重置。重试时，已下载但尚未导入的层可能需要重新下载。首次运行时 Docker 自行拉取 bootstrap 镜像的过程不受这个监控。
-
-网络较慢、长时间没有进度输出或解压耗时较长时，可调大无输出超时，避免误判，并可调整总尝试次数；将 `SKYSHIELD_PULL_IDLE_TIMEOUT` 设为 `0` 可关闭无输出超时：
+首次交互式部署会询问**「是否同时预下载固件安全分析镜像？[y/N]」**，默认回车（N）跳过以大幅缩短安装耗时；非交互/自动化脚本中默认跳过。需要立即一并安装或后续按需启用可执行：
 
 ```bash
-SKYSHIELD_PULL_IDLE_TIMEOUT=600 SKYSHIELD_PULL_ATTEMPTS=4 PUBLIC_HOST=服务器IP ./deploy.sh
+./deploy.sh pull-firmware        # 按需拉取固件 Worker 镜像（实时显示下载进度）
+./deploy.sh sync-firmware-db     # 按需同步离线 CVE 库到持久卷（跨升级复用）
+PUBLIC_HOST=服务器IP ./deploy.sh up --with-firmware
+```
+
+`deploy.sh` 直接通过 Docker Engine API 实时展示每个镜像的**已下载/总字节、百分比、实时速率（MB/s）、ETA 与解压层数**，已缓存镜像自动秒跳。脚本按**真实字节/状态变化**判断停滞（默认连续 300 秒无任何字节与状态推进才中断，不会误杀正在慢速下载的大层），且仅对单个失败镜像重试（默认最多 3 次），复用已下载缓存层。
+
+支持通过环境变量控制下载并发度、镜像加速源与超时：
+
+```bash
+# 使用自定义镜像仓库/加速前缀并调整并发与超时
+SKYSHIELD_IMAGE_REGISTRY=mirror.example.com/skyshield \
+SKYSHIELD_PULL_CONCURRENCY=3 \
+SKYSHIELD_PULL_IDLE_TIMEOUT=600 SKYSHIELD_PULL_ATTEMPTS=4 \
+PUBLIC_HOST=服务器IP ./deploy.sh
 ```
 
 镜像下载使用 **Docker daemon 的网络和代理设置**；`SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 配置的是应用容器的代理，不能代替 daemon 代理。可参阅 [Docker daemon 代理配置](https://docs.docker.com/engine/daemon/proxy/)。若多次重试仍失败，请检查 daemon 到 Docker Hub 及其镜像下载节点的连接。
 
-v0.1.3 的 bootstrap 镜像已包含上述重试逻辑，也可直接运行镜像部署：
+v0.1.4 的 bootstrap 镜像已包含上述重试逻辑，也可直接运行镜像部署：
 
 ```bash
 docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock \
   -e PUBLIC_HOST=服务器IP -e PUBLIC_PORT=8443 \
   --entrypoint /usr/local/bin/skyshield-release \
-  solder110/skyshield-bootstrap:v0.1.3 up
+  solder110/skyshield-bootstrap:v0.1.4 up
 ```
 
 访问 `https://服务器IP:8443`，首次使用自签名证书。数据库、JWT、AI 加密密钥在新机器首次启动时随机生成，存入 `tianqiong_secrets` 数据卷；模型、FOFA/Hunter/Shodan 等 API Key 需在界面重新配置。发布镜像不包含开发机配置或业务数据。
 
-五个应用镜像为 `solder110/skyshield-{server,frontend,bootstrap,nginx,firmware-worker}:v0.1.3`。8 个扫描引擎使用公开的 `solder110/skyshield-engine-*` 镜像，按 digest 固定并验证 GitHub OIDC 签名；闭源 Agent 仍从其上游仓库直接拉取。当前完整应用发布仅验证 Linux amd64。
+五个应用镜像为 `solder110/skyshield-{server,frontend,bootstrap,nginx,firmware-worker}:v0.1.4`。8 个扫描引擎使用公开的 `solder110/skyshield-engine-*` 镜像，按 digest 固定并验证 GitHub OIDC 签名；闭源 Agent 仍从其上游仓库直接拉取。当前完整应用发布仅验证 Linux amd64。
 
 `compose.release.yaml` 使用 Docker 网桥和命名数据卷，仅 Docker socket 需要宿主挂载。配置代理可在系统设置完成；宿主的 VPN/DNS/PAC 不会作为镜像配置复制到新机器。需要旧版宿主网络适配或从源码构建时，继续使用 `./docker.sh`。已有本地/源码部署应先备份并手动迁移密钥与数据，不要直接覆盖。[部署与迁移说明](docs/15-Docker一键部署.md)
 
@@ -162,4 +174,4 @@ LunaFox 衍生源码继续遵循 `GPL-3.0-only`，原许可证和声明分别保
 
 ### 安全工作台（一期代码审计）
 
-代码审计对话复用 `/ai/chat/`，选择“代码审计 Agent”后绑定源码项目/版本并发送提示词；工具记录统一在 `/ai/tool-executions/` 的代码审计筛选中查看。代码审计分组保留 `/code-audit/tasks/` 与源码项目管理，支持项目删除和按 skills 模板导出审计报告。先选择组织创建项目并上传源码版本，再对话分析或启动意图审计。发现关联组织应用资产并进入统一漏洞管理。内网工作台支持固定范围内的 fscan 和 BloodHound 数据分析；固件安全保留同级工作台结构。[代码审计说明](docs/17-安全工作台架构与一期代码审计.md)；[内网工作台说明](docs/18-内网工作台设计与实现.md)。
+代码审计对话复用 `/ai/chat/`，选择“代码审计 Agent”后绑定源码项目/版本并发送提示词；工具记录统一在 `/ai/tool-executions/` 的代码审计筛选中查看。代码审计分组保留 `/code-audit/tasks/` 与源码项目管理，支持项目删除和按 skills 模板导出审计报告。先选择组织创建项目并上传源码版本，再对话分析或启动意图审计。发现关联组织应用资产并进入统一漏洞管理。内网工作台支持固定范围内的 fscan 测绘、服务盘点和观测证据分析；固件安全保留同级工作台结构。[代码审计说明](docs/17-安全工作台架构与一期代码审计.md)；[内网工作台说明](docs/18-内网工作台设计与实现.md)。

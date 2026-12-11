@@ -40,10 +40,14 @@ COPY third_party/go-mitmproxy ./third_party/go-mitmproxy
 COPY server ./server
 COPY extensions/workflows ./extensions/workflows
 
-# Build (static where possible)
+# Build (static where possible; strip debug symbols to shrink runtime image)
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
-    cd server && go build -trimpath -o /out/server ./cmd/server
+    cd server && go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+
+# Copy only the lightweight static Docker CLI (~30 MB) instead of installing
+# Debian's docker.io + containerd daemon packages (~246 MB).
+FROM --platform=$TARGETPLATFORM docker:28-cli AS docker-cli
 
 # Official, version-pinned CLI releases. Checksums are recorded here so a
 # changed or corrupted upstream archive cannot silently enter the image.
@@ -100,7 +104,9 @@ RUN set -eu; \
 FROM --platform=$TARGETPLATFORM node:24.14.0-bookworm-slim AS ai-node
 WORKDIR /opt/skyshield-ai-node
 COPY server/ai-node/package.json server/ai-node/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && rm -rf node_modules/@types \
+    && find node_modules -type f \( -name '*.map' -o -name '*.d.ts' \) -delete
 
 # Build the same pinned intranet adapters as the native deployment. Python
 # environments must be created for the runtime distribution, never copied from
@@ -125,11 +131,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
     python3 scripts/install-intranet-tools.py --only fscan
 RUN --mount=type=cache,target=/root/.cache/uv \
-    python3 scripts/install-intranet-tools.py --only bloodhound_mcp
-RUN --mount=type=cache,target=/root/.cache/uv \
     python3 scripts/install-intranet-tools.py --only impacket
 RUN --mount=type=cache,target=/root/.cache/uv \
-    python3 scripts/install-intranet-tools.py --only netexec
+    python3 scripts/install-intranet-tools.py --only netexec \
+    && rm -rf /opt/skyshield/intranet-tools/sources \
+    && find /opt/skyshield/intranet-tools/venvs -type d \( -name '__pycache__' -o -name 'tests' -o -name 'test' \) -prune -exec rm -rf {} + \
+    && find /opt/skyshield/intranet-tools/venvs -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 
 # ============================================
 # Go Server - runtime
@@ -144,7 +151,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     chromium \
     curl \
     dnsutils \
-    docker.io \
     ffmpeg \
     fonts-noto-cjk \
     git \
@@ -157,7 +163,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     python3-pip \
     ripgrep \
     whois \
-    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
     && rm -f /etc/chromium.d/apikeys
 
 COPY server/requirements-ai-tools.lock /tmp/requirements-ai-tools.lock
@@ -167,6 +173,7 @@ RUN python3 -m pip install --break-system-packages --no-cache-dir --require-hash
 
 WORKDIR /app
 
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=ai-tools /out/bin/ /usr/local/bin/
 COPY --from=ai-tools /out/licenses/ /usr/share/doc/skyshield-ai-tools/
 COPY --from=intranet-tools /opt/skyshield/intranet-tools /opt/skyshield/intranet-tools

@@ -196,7 +196,7 @@ func (r *ChatRunner) Run(ctx context.Context, run ChatRun, emit func(Activity)) 
 	if window == 0 {
 		window = modelOptions.ContextWindow
 	}
-	chat := agent.NewChatAgent(run.Provider, run.Model, filepath.Join(userRoot, "work"), store, window)
+	chat := agent.NewChatAgent(&chatRetryProvider{Provider: run.Provider}, run.Model, filepath.Join(userRoot, "work"), store, window)
 	if run.ObserveToolTiming {
 		chat.ObserveToolTiming()
 	}

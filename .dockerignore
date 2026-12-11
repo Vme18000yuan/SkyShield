@@ -49,6 +49,7 @@
 !scripts/system-update.py
 !scripts/portable-update.py
 !scripts/release_source.py
+!scripts/deploy-pull.py
 !scripts/intranet-fscan/
 !scripts/intranet-fscan/**
 !scripts/intranet-impacket/

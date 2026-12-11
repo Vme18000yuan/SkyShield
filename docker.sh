@@ -168,7 +168,11 @@ case "${1:-start}" in
           exit 1
         fi
       fi
-      "${compose[@]}" up -d --no-build --pull never
+      if [[ "${SKYSHIELD_UPDATER_CHILD:-}" == 1 ]]; then
+        "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 900
+      else
+        "${compose[@]}" up -d --no-build --pull never
+      fi
     else
       if [[ "$local_engines" == true ]]; then python3 "$project_dir/scripts/build-local-docker-engines.py"; fi
       "${compose[@]}" up -d --build

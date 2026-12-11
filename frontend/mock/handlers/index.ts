@@ -2658,7 +2658,7 @@ function hasExplicitWorkflowStepDefaults(value: unknown): value is ScanWorkflowS
 export const mockHandlers = [
   ...toolWorkspaceHandlers,
   http.all(/\/v1\/(?:workbenchProjects|workbenchConversations|workbenchOverview)(?:[/?]|$)/, () => HttpResponse.json({ error: { code: 501, message: "代码审计需要连接本地后端；演示模式不执行审计。", status: "UNIMPLEMENTED" } }, { status: 501 })),
-  http.all(/\/v1\/(?:intranetProjects|intranetConversations|intranetOverview|intranetCapabilities)(?:[/?]|$)/, () => HttpResponse.json({ error: { code: 501, message: "内网测绘和 BloodHound 需要连接本地后端。", status: "UNIMPLEMENTED" } }, { status: 501 })),
+  http.all(/\/v1\/(?:intranetProjects|intranetConversations|intranetOverview|intranetCapabilities)(?:[/?]|$)/, () => HttpResponse.json({ error: { code: 501, message: "内网测绘 需要连接本地后端。", status: "UNIMPLEMENTED" } }, { status: 501 })),
   http.all(/\/v1\/.*/, async ({ request }) => {
     try {
       return await resolveMockApi(request)

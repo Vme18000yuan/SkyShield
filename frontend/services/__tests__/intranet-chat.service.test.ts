@@ -17,8 +17,8 @@ describe("intranet project and shared chat boundaries", () => {
     fixture.task.mockResolvedValue({ id: "42", workbenchKind: "internal_pentest", displayName: "内网评估", llmProfileIds: [] })
   })
   it("creates a project-bound draft and namespaces its shared conversation ID", async () => {
-    await expect(intranetChatAPI.createConversation("internal_pentest", "分析域关系", "model", { projectId: id, revisionId: "", requestId: id })).resolves.toMatchObject({ id: "intranet:42", agent_key: "internal_pentest" })
-    expect(fixture.post).toHaveBeenCalledExactlyOnceWith(`/intranetProjects/${id}/runs`, { conversation: true, requestId: id, goal: "分析域关系", llmProfileIds: ["model"] })
+    await expect(intranetChatAPI.createConversation("internal_pentest", "分析网络证据", "model", { projectId: id, revisionId: "", requestId: id })).resolves.toMatchObject({ id: "intranet:42", agent_key: "internal_pentest" })
+    expect(fixture.post).toHaveBeenCalledExactlyOnceWith(`/intranetProjects/${id}/runs`, { conversation: true, requestId: id, goal: "分析网络证据", llmProfileIds: ["model"] })
     await expect(intranetChatAPI.createConversation("internal_pentest", "无项目")).rejects.toThrow("选择内网项目")
   })
   it("strips the shared namespace before addressing task transcripts", async () => {
@@ -45,21 +45,8 @@ describe("intranet project and shared chat boundaries", () => {
     expect(fixture.remove).toHaveBeenCalledExactlyOnceWith("/intranetConversations/42", { params: { deleteVulnerabilities: false } })
     expect(fixture.post).not.toHaveBeenCalled()
   })
-  it("rejects invalid upload files and scoped IDs before HTTP", async () => {
-    await expect(IntranetService.importDirectory({ id, requestId: id, file: new File(["data"], "users.exe") })).rejects.toThrow("SharpHound")
-    await expect(IntranetService.importDirectory({ id, requestId: id, file: new File([], "users.json") })).rejects.toThrow("SharpHound")
+  it("rejects invalid scoped IDs before HTTP", async () => {
     await expect(IntranetService.cancel({ id, scan: "../another" })).rejects.toThrow("资源 ID")
     expect(fixture.post).not.toHaveBeenCalled()
-  })
-  it("retains the upload request ID for idempotent ingestion", async () => {
-    const file = new File(["{}"], "users.json", { type: "application/json" })
-    await IntranetService.importDirectory({ id, requestId: id, file })
-    const [url, body, config] = fixture.post.mock.calls[0]
-    expect(url).toBe(`/intranetProjects/${id}/bloodhound`)
-    expect(body.get("requestId")).toBe(id)
-    expect(body.get("file")).toBe(file)
-    // Axios otherwise serializes FormData as JSON because the shared client's
-    // default Content-Type is application/json. Let the browser set a boundary.
-    expect(config.headers).toHaveProperty("Content-Type", undefined)
   })
 })

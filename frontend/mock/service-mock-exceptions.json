@@ -4,9 +4,9 @@
     {
       "file": "services/intranet.service.ts",
       "owner": "Intranet workbench",
-      "reason": "Organization-scoped scans and BloodHound ingestion require the authenticated backend. Network mocks explicitly return 501.",
+      "reason": "Organization-scoped scans require the authenticated backend. Network mocks explicitly return 501.",
       "status": "mock-unsupported",
-      "reviewTrigger": "When organization and directory graph fixtures exist",
+      "reviewTrigger": "When organization and network inventory fixtures exist",
       "recoveryPath": "Use the local backend and isolated localhost integration tests"
     },
     {

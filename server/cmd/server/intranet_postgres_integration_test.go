@@ -20,13 +20,10 @@ import (
 	"gorm.io/gorm"
 )
 
-type intranetTestScanner struct{ connections []app.BloodhoundConnection }
+type intranetTestScanner struct{}
 
 func (s intranetTestScanner) Capabilities(context.Context, int) (app.Capabilities, error) {
-	return app.Capabilities{Fscan: app.Capability{Ready: true, Features: []string{"service_selection", "brute_force", "web_poc", "redis_file_write"}}, Impacket: app.Capability{Ready: true}, Netexec: app.Capability{Ready: true}, Bloodhound: s.connections}, nil
-}
-func (intranetTestScanner) BloodhoundStatus(context.Context, app.Project) (app.Capability, error) {
-	return app.Capability{}, nil
+	return app.Capabilities{Fscan: app.Capability{Ready: true, Features: []string{"service_selection", "brute_force", "web_poc", "redis_file_write"}}, Impacket: app.Capability{Ready: true}, Netexec: app.Capability{Ready: true}}, nil
 }
 func (intranetTestScanner) Scan(context.Context, app.Project, app.Scan, func(string)) (app.ScanOutput, error) {
 	return app.ScanOutput{}, nil

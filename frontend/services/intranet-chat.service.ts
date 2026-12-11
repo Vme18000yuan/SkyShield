@@ -111,7 +111,7 @@ const operations: ChatWorkspaceAPI = {
   conversationMsgDetail: async (id, seq) => { await networkTask(id); return (await artex.activityDetail(seq, transcript(id).task)).detail },
   sendConversationMessage: async (id, message, attachments) => {
     await networkTask(id)
-    if (attachments?.length) throw new Error("请在项目 BloodHound 页面导入域数据")
+    if (attachments?.length) throw new Error("内网对话暂不支持附件，请在消息中粘贴需要分析的文本")
     const scope = transcript(id)
     return (await api.post(`${base(scope.task)}/mainChat`, { message, segment: scope.segment })).data
   },

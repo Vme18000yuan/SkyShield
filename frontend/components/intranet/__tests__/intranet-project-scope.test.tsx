@@ -5,12 +5,10 @@ import { IntranetProjects } from "../intranet-projects"
 import { formatProjectPorts, parseProjectPorts } from "../intranet-project-ports"
 
 const { save, create, push } = vi.hoisted(() => ({ save: vi.fn(), create: vi.fn(), push: vi.fn() }))
-const connection = { id: "22222222-2222-4222-8222-222222222222", displayName: "测试域连接" }
 let project: IntranetProject
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
 vi.mock("@/hooks/use-intranet", () => ({
   useIntranetProjects: () => ({ data: { projects: [project], totalSize: 1 } }),
-  useIntranetCapabilities: () => ({ data: { bloodhound: [connection] } }),
   useIntranetMutations: () => ({ create: { mutateAsync: create, isPending: false } }),
   useUpdateIntranetScope: () => ({ mutateAsync: save, isPending: false }),
 }))
@@ -24,7 +22,7 @@ beforeEach(() => {
   project = {
     id: "11111111-1111-4111-8111-111111111111", displayName: "内网项目", description: "", organizationId: 1,
     organizationName: "测试组织", assetId: "5", cidrs: ["192.0.2.1/32", "192.0.2.4/30"], ports: [80, 443],
-    canEditScope: true, bloodhoundMcpId: "", domainSid: "", hostCount: 0, serviceCount: 0, findingCount: 0, createdAt: "",
+    canEditScope: true, hostCount: 0, serviceCount: 0, findingCount: 0, createdAt: "",
   }
 })
 
@@ -35,7 +33,7 @@ function openScope() {
 
 it("opens the configured scope before any discovery and saves edits, additions and removals", async () => {
   const previous = { cidrs: project.cidrs, ports: project.ports }
-  const previousSettings = { description: "", bloodhoundMcpId: "", domainSid: "" }
+  const previousSettings = { description: "" }
   save.mockImplementation(async ({ input }: { input: IntranetScopeUpdate }) => {
     project = { ...project, ...input.settings, cidrs: input.targetInputs ?? input.cidrs, targetInputs: input.targetInputs, ports: input.ports }
     return project
@@ -46,12 +44,7 @@ it("opens the configured scope before any discovery and saves edits, additions a
   fireEvent.change(dialog.getByLabelText("targets"), { target: { value: "192.0.2.8/30\r\n \r\n 192.0.2.20/32\n192.0.2.20/32\n" } })
   fireEvent.change(dialog.getByDisplayValue("80, 443"), { target: { value: "443，8443-8445，8444" } })
   fireEvent.change(dialog.getByLabelText("notes"), { target: { value: "窗口备注" } })
-  fireEvent.click(dialog.getByRole("combobox", { name: "connection" }))
-  const bind = await screen.findByRole("option", { name: connection.displayName })
-  fireEvent.mouseMove(bind)
-  fireEvent.click(bind)
-  fireEvent.change(await dialog.findByLabelText("domainSid"), { target: { value: "S-1-5-21-7-8-9" } })
-  const settings = { description: "窗口备注", bloodhoundMcpId: connection.id, domainSid: "S-1-5-21-7-8-9" }
+  const settings = { description: "窗口备注" }
   fireEvent.click(dialog.getByRole("button", { name: "save" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
   expect(save).toHaveBeenCalledExactlyOnceWith({
@@ -61,16 +54,7 @@ it("opens the configured scope before any discovery and saves edits, additions a
   expect(reopened.getByLabelText("targets")).toHaveValue("192.0.2.8/30\n192.0.2.20/32")
   expect(reopened.getByDisplayValue("443, 8443-8445")).toBeInTheDocument()
   expect(reopened.getByDisplayValue("窗口备注")).toBeInTheDocument()
-  expect(reopened.getByDisplayValue("S-1-5-21-7-8-9")).toBeInTheDocument()
-  fireEvent.click(reopened.getByRole("combobox", { name: "connection" }))
-  const unbind = await screen.findByRole("option", { name: "unbound" })
-  fireEvent.mouseMove(unbind)
-  fireEvent.click(unbind)
-  await waitFor(() => expect(reopened.queryByLabelText("domainSid")).not.toBeInTheDocument())
-  fireEvent.click(reopened.getByRole("button", { name: "save" }))
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
-  expect(project.bloodhoundMcpId).toBe("")
-  expect(project.domainSid).toBe("")
+
 })
 
 it("keeps the draft and its original scope across a refetch and a rejected save", async () => {
@@ -102,7 +86,7 @@ it("shows the persisted values without editing controls for a read-only owner", 
   expect(dialog.getByLabelText("targets")).toHaveAttribute("readonly")
   expect(dialog.getByLabelText("targets")).toHaveValue("192.0.2.1/32\n192.0.2.4/30")
   expect(dialog.getByLabelText("notes")).toHaveAttribute("readonly")
-  expect(dialog.getByRole("combobox", { name: "connection" })).toBeDisabled()
+  expect(dialog.queryByRole("combobox", { name: "connection" })).not.toBeInTheDocument()
   expect(dialog.queryByRole("button", { name: "save" })).not.toBeInTheDocument()
 })
 
@@ -122,7 +106,7 @@ it("creates a project from pasted targets and rejects invalid port intervals bef
   fireEvent.click(dialog.getByRole("button", { name: "create" }))
   await waitFor(() => expect(push).toHaveBeenCalledWith(`/internal-pentest/projects/${project.id}/`))
   const expectedPorts = Array.from({ length: 65535 }, (_, index) => index + 1)
-  expect(create).toHaveBeenCalledWith({ cidrs: [], targetInputs: ["192.0.2.1", "192.0.2.2", "server.example.internal"], ports: expectedPorts, displayName: "新项目", organizationId: 1, description: "", domainSid: "", bloodhoundMcpId: "" })
+  expect(create).toHaveBeenCalledWith({ cidrs: [], targetInputs: ["192.0.2.1", "192.0.2.2", "server.example.internal"], ports: expectedPorts, displayName: "新项目", organizationId: 1, description: "" })
 })
 
 it("submits a pasted target list beyond the former project limits", async () => {
@@ -137,6 +121,18 @@ it("submits a pasted target list beyond the former project limits", async () => 
   fireEvent.click(dialog.getByRole("button", { name: "create" }))
   await waitFor(() => expect(create).toHaveBeenCalledOnce())
   expect(create.mock.calls[0][0].targetInputs).toEqual(targets)
+})
+
+it("does not expose retired directory configuration on either project form", () => {
+  render(<IntranetProjects />)
+  expect(screen.queryByText(/BloodHound/)).not.toBeInTheDocument()
+  const dialog = openScope()
+  expect(dialog.queryByLabelText("domainSid")).not.toBeInTheDocument()
+  expect(dialog.queryByRole("combobox", { name: "connection" })).not.toBeInTheDocument()
+  fireEvent.click(dialog.getByRole("button", { name: "cancel" }))
+  fireEvent.click(screen.getByRole("button", { name: "创建项目" }))
+  expect(screen.queryByLabelText("domainSid")).not.toBeInTheDocument()
+  expect(screen.queryByRole("combobox", { name: "connection" })).not.toBeInTheDocument()
 })
 
 it("round trips ranges of any size, including overlaps and the complete TCP port space", () => {

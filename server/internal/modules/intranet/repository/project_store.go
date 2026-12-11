@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	aiapp "github.com/yyhuni/lunafox/server/internal/modules/aiworkbench/application"
 	assets "github.com/yyhuni/lunafox/server/internal/modules/assetregistry/application"
 	app "github.com/yyhuni/lunafox/server/internal/modules/intranet/application"
@@ -26,11 +25,12 @@ const projectJoin = ` FROM public.intranet_project p JOIN public.organization o 
 const projectWhere = ` p.tenant_id=? AND p.owner_user_id=? AND p.deleted_at IS NULL `
 const projectColumns = `p.id::text,p.display_name,p.description,p.organization_id,o.name AS organization_name,p.asset_id,p.owner_user_id,p.cidrs,p.target_inputs,
  COALESCE(p.inventory_ports,p.ports) AS ports,CASE WHEN p.inventory_ports IS NOT NULL THEN p.ports END AS base_ports,
- COALESCE(p.bloodhound_mcp_id::text,'') AS bloodhound_mcp_id,p.domain_sid,p.created_at,
+ p.created_at,
  m.role IN ('admin','analyst') AS can_edit_scope,
- (SELECT count(*) FROM intranet_host h WHERE h.project_id=p.id) AS host_count,
- (SELECT count(*) FROM intranet_service h WHERE h.project_id=p.id) AS service_count,
- (SELECT count(*) FROM intranet_finding h WHERE h.project_id=p.id) AS finding_count`
+ (SELECT count(*) FROM intranet_current_host h WHERE h.project_id=p.id) AS host_count,
+ (SELECT count(*) FROM intranet_current_service h WHERE h.project_id=p.id) AS service_count,
+ (SELECT count(*) FROM intranet_finding h WHERE h.project_id=p.id) AS finding_count,
+ (SELECT count(*) FROM intranet_scan s WHERE s.project_id=p.id AND s.status IN ('queued','running','cancelling')) AS active_scan_count`
 
 func project(tx *gorm.DB, user int, id string, write, lock bool) (*app.Project, error) {
 	extra := ""
@@ -104,9 +104,6 @@ func (s *Store) CreateProject(ctx context.Context, user int, in app.CreateProjec
 		if e != nil {
 			return e
 		}
-		if e = lockProjectConnection(tx, in.BloodhoundMCPID); e != nil {
-			return e
-		}
 		var asset int64
 		if e = tx.Raw(`SELECT tq_register_asset_v2(?,'app',?,?,NULL,NULL,clock_timestamp())`, assets.DefaultTenantID, "workbench:internal_pentest:"+id, in.DisplayName).Row().Scan(&asset); e != nil {
 			return e
@@ -117,8 +114,8 @@ func (s *Store) CreateProject(ctx context.Context, user int, in app.CreateProjec
 			targetInputs, _ = json.Marshal(in.TargetInputs)
 		}
 		ports, inventory := storedProjectPorts(nil, in.Ports)
-		if e = tx.Exec(`INSERT INTO intranet_project(id,tenant_id,owner_user_id,organization_id,asset_id,display_name,description,cidrs,target_inputs,ports,inventory_ports,bloodhound_mcp_id,domain_sid) VALUES(?,?,?,?,?,?,?,?::jsonb,NULLIF(?,'')::jsonb,?::jsonb,NULLIF(?,'')::jsonb,NULLIF(?,'')::uuid,?)`, id, assets.DefaultTenantID, user, org, asset, in.DisplayName, in.Description, string(cidrs), string(targetInputs), string(ports), string(inventory), in.BloodhoundMCPID, in.DomainSID).Error; e != nil {
-			return projectBindingError(e)
+		if e = tx.Exec(`INSERT INTO intranet_project(id,tenant_id,owner_user_id,organization_id,asset_id,display_name,description,cidrs,target_inputs,ports,inventory_ports) VALUES(?,?,?,?,?,?,?,?::jsonb,NULLIF(?,'')::jsonb,?::jsonb,NULLIF(?,'')::jsonb)`, id, assets.DefaultTenantID, user, org, asset, in.DisplayName, in.Description, string(cidrs), string(targetInputs), string(ports), string(inventory)).Error; e != nil {
+			return e
 		}
 		payload, _ := json.Marshal(map[string]any{"type": "app", "appName": in.DisplayName, "description": in.Description, "workbenchKind": app.Kind, "networkProjectId": id, "organizationId": org})
 		return tx.Exec(`INSERT INTO asset_observation(tenant_id,asset_id,organization_id,created_by,origin,source_key,request_fingerprint,payload) VALUES(?,?,?,?,'manual',?,?,?::jsonb)`, assets.DefaultTenantID, asset, org, user, "intranet-project:"+id, id, string(payload)).Error
@@ -127,27 +124,6 @@ func (s *Store) CreateProject(ctx context.Context, user int, in app.CreateProjec
 		return nil, e
 	}
 	return s.GetProject(ctx, user, id, false)
-}
-
-func lockProjectConnection(tx *gorm.DB, id string) error {
-	if id == "" {
-		return nil
-	}
-	var available bool
-	err := tx.Raw(`SELECT true FROM ai_mcp_server s JOIN ai_mcp_server_agent a ON a.server_id=s.id AND a.tenant_id=s.tenant_id
-		WHERE s.id=? AND s.tenant_id=? AND s.enabled AND a.agent_key='internal_pentest' FOR SHARE OF s,a`, id, assets.DefaultTenantID).Row().Scan(&available)
-	if errors.Is(err, sql.ErrNoRows) {
-		return app.ErrUnavailable
-	}
-	return err
-}
-
-func projectBindingError(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "intranet_project_domain" {
-		return app.ErrDomainBound
-	}
-	return err
 }
 
 func (s *Store) UpdateProjectScope(ctx context.Context, user int, id string, in app.UpdateProjectScope) (*app.Project, error) {
@@ -173,19 +149,8 @@ func (s *Store) UpdateProjectScope(ctx context.Context, user int, id string, in 
 			(in.PreviousTargetInputs != nil && !slices.Equal(p.ConfiguredTargets(), in.PreviousTargetInputs)) {
 			return app.ErrScopeChanged
 		}
-		bindingChanged := !settings.SameBinding(currentSettings)
-		if scopeChanged || bindingChanged {
+		if scopeChanged {
 			if err := requireIdleProject(tx, id); err != nil {
-				return err
-			}
-		}
-		if bindingChanged {
-			if err := lockProjectConnection(tx, settings.BloodhoundMCPID); err != nil {
-				return err
-			}
-			// Older snapshots lack a source connection. Record it before changing the binding.
-			if err := tx.Exec(`UPDATE intranet_directory_snapshot SET graph=jsonb_set(graph,'{sourceConnectionId}',to_jsonb(?::text))
-				WHERE project_id=? AND graph->>'sourceConnectionId' IS NULL`, p.BloodhoundMCPID, id).Error; err != nil {
 				return err
 			}
 		}
@@ -197,9 +162,9 @@ func (s *Store) UpdateProjectScope(ctx context.Context, user int, id string, in 
 			targetInputs = nil
 		}
 		ports, inventory := storedProjectPorts(p, in.Ports)
-		if err := tx.Exec(`UPDATE intranet_project SET cidrs=?::jsonb,target_inputs=NULLIF(?,'')::jsonb,ports=?::jsonb,inventory_ports=NULLIF(?,'')::jsonb,description=?,bloodhound_mcp_id=NULLIF(?,'')::uuid,domain_sid=? WHERE id=?`,
-			string(cidrs), string(targetInputs), string(ports), string(inventory), settings.Description, settings.BloodhoundMCPID, settings.DomainSID, id).Error; err != nil {
-			return projectBindingError(err)
+		if err := tx.Exec(`UPDATE intranet_project SET cidrs=?::jsonb,target_inputs=NULLIF(?,'')::jsonb,ports=?::jsonb,inventory_ports=NULLIF(?,'')::jsonb,description=? WHERE id=?`,
+			string(cidrs), string(targetInputs), string(ports), string(inventory), settings.Description, id).Error; err != nil {
+			return err
 		}
 		out, err = project(tx, user, id, false, false)
 		return err
@@ -210,6 +175,9 @@ func (s *Store) UpdateProjectScope(ctx context.Context, user int, id string, in 
 // The caller holds the project lock. Lock its tasks as well to serialize
 // changes with task queueing and chat execution leases.
 func requireIdleProject(tx *gorm.DB, id string) error {
+	if err := expireScans(tx, id); err != nil {
+		return err
+	}
 	var tasks []int64
 	if err := tx.Raw(`SELECT t.id FROM ai_task t JOIN intranet_run r ON r.task_id=t.id WHERE r.project_id=? ORDER BY t.id FOR UPDATE OF t`, id).Scan(&tasks).Error; err != nil {
 		return err
@@ -254,8 +222,8 @@ func (s *Store) Overview(ctx context.Context, user, org int, id string) (app.Ove
  CASE WHEN f.severity IN ('critical','high','medium','low','info') THEN f.severity ELSE 'unknown' END AS severity
  FROM intranet_finding f JOIN projects p ON p.id=f.project_id), scans AS(SELECT s.* FROM intranet_scan s JOIN projects p ON p.id=s.project_id) `
 		q := scope + `
- SELECT (SELECT count(*) FROM projects) AS project_count,(SELECT count(*) FROM intranet_host h JOIN projects p ON p.id=h.project_id) AS host_count,
- (SELECT count(*) FROM intranet_service h JOIN projects p ON p.id=h.project_id) AS service_count,
+ SELECT (SELECT count(*) FROM projects) AS project_count,(SELECT count(*) FROM intranet_current_host h JOIN projects p ON p.id=h.project_id) AS host_count,
+ (SELECT count(*) FROM intranet_current_service h JOIN projects p ON p.id=h.project_id) AS service_count,
  (SELECT count(*) FROM scans WHERE status IN('queued','running','cancelling')) AS running_scans,
  (SELECT count(*) FROM scans WHERE status='succeeded') AS completed_scans,(SELECT count(*) FROM scans WHERE status IN('failed','partial')) AS failed_scans,
  count(*) AS finding_count,count(DISTINCT vulnclass) AS type_count,
@@ -268,32 +236,6 @@ func (s *Store) Overview(ctx context.Context, user, org int, id string) (app.Ove
 		return tx.Raw(scope+`SELECT vulnclass,count(*) AS count FROM findings GROUP BY vulnclass ORDER BY count DESC,vulnclass`, args...).Scan(&out.Types).Error
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	return out, e
-}
-func (s *Store) Hosts(ctx context.Context, user int, id string, page, size int) ([]app.Host, int64, error) {
-	if _, e := s.GetProject(ctx, user, id, false); e != nil {
-		return nil, 0, e
-	}
-	out := []app.Host{}
-	var count int64
-	e := s.DB.WithContext(ctx).Raw(`SELECT count(*) FROM intranet_host WHERE project_id=?`, id).Scan(&count).Error
-	if e != nil {
-		return nil, 0, e
-	}
-	e = s.DB.WithContext(ctx).Raw(`SELECT h.id::text,host(h.ip) AS ip,h.asset_id,h.hostname,h.operating_system,h.first_seen_at,h.last_seen_at,(SELECT count(*) FROM intranet_service s WHERE s.project_id=h.project_id AND s.ip=h.ip) AS service_count FROM intranet_host h WHERE project_id=? ORDER BY h.ip LIMIT ? OFFSET ?`, id, size, (page-1)*size).Scan(&out).Error
-	return out, count, e
-}
-func (s *Store) Services(ctx context.Context, user int, id string, page, size int) ([]app.Service, int64, error) {
-	if _, e := s.GetProject(ctx, user, id, false); e != nil {
-		return nil, 0, e
-	}
-	out := []app.Service{}
-	var count int64
-	e := s.DB.WithContext(ctx).Raw(`SELECT count(*) FROM intranet_service WHERE project_id=?`, id).Scan(&count).Error
-	if e != nil {
-		return nil, 0, e
-	}
-	e = s.DB.WithContext(ctx).Raw(`SELECT id::text,host(ip) AS ip,port,protocol,asset_id,service_name,version,banner,COALESCE(observation_id::text,'') AS observation_id,last_seen_at FROM intranet_service WHERE project_id=? ORDER BY ip,port,protocol LIMIT ? OFFSET ?`, id, size, (page-1)*size).Scan(&out).Error
-	return out, count, e
 }
 func (s *Store) Findings(ctx context.Context, user int, id string, page, size int) ([]app.Finding, int64, error) {
 	if _, e := s.GetProject(ctx, user, id, false); e != nil {
@@ -321,21 +263,4 @@ func (s *Store) Observations(ctx context.Context, user int, id, scan string, pag
 	}
 	e = s.DB.WithContext(ctx).Raw(`SELECT id::text,scan_id::text,host(ip) AS ip,port,kind,status,details,observed_at`+where+` ORDER BY observed_at DESC,id LIMIT ? OFFSET ?`, id, scan, scan, size, (page-1)*size).Scan(&out).Error
 	return out, count, e
-}
-func (s *Store) Directory(ctx context.Context, user int, id string) (*app.DirectoryGraph, error) {
-	if _, e := s.GetProject(ctx, user, id, false); e != nil {
-		return nil, e
-	}
-	var raw []byte
-	q := s.DB.WithContext(ctx).Raw(`SELECT s.graph FROM intranet_directory_snapshot s JOIN intranet_project p ON p.id=s.project_id
-		WHERE p.id=? AND s.domain_sid=p.domain_sid AND p.bloodhound_mcp_id::text=COALESCE(s.graph->>'sourceConnectionId',p.bloodhound_mcp_id::text)`, id).Row().Scan(&raw)
-	if errors.Is(q, sql.ErrNoRows) {
-		return &app.DirectoryGraph{Nodes: []app.GraphNode{}, Edges: []app.GraphEdge{}}, nil
-	}
-	if q != nil {
-		return nil, q
-	}
-	var out app.DirectoryGraph
-	e := json.Unmarshal(raw, &out)
-	return &out, e
 }

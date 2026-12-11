@@ -1,12 +1,15 @@
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 import release_source
@@ -212,6 +215,77 @@ class ScriptUpdateTests(unittest.TestCase):
         self.assertEqual(updater.read_json(legacy / "operation.json")["status"], "failed")
         self.assertFalse(marker.exists())
         self.assertFalse((updater.STATE / "operation.json").exists())
+
+    def test_pruned_bootstrap_container_does_not_block_current_revision(self):
+        self.use_mode("docker")
+        rev = self.before
+        info = {"Config": {"Labels": {"org.opencontainers.image.revision": rev}}, "Image": "sha256:img"}
+        self.running.stop()
+        with (patch.object(updater, "container", return_value=info),
+              patch.object(updater, "optional_container", return_value=None)):
+            self.assertEqual(updater.current_revision(), rev)
+
+    def test_socket_puller_streams_and_records_logs_for_updater(self):
+        from test_deploy_pull import MockDockerSocket
+        self.use_mode("docker")
+        updater.STATE.mkdir(parents=True, exist_ok=True)
+        sock_path = self.root / "docker.sock"
+        img_cached = "docker.io/solder110/skyshield-nginx@sha256:" + "1" * 64
+        img_pull = "docker.io/solder110/skyshield-server@sha256:" + "2" * 64
+        log_buf = io.BytesIO()
+        with MockDockerSocket(sock_path, cached=[img_cached]) as mock:
+            with patch.dict(os.environ, {
+                "SKYSHIELD_DOCKER_SOCK_INTERNAL": str(sock_path),
+                "SKYSHIELD_PULL_BACKEND": "auto",
+                "SKYSHIELD_PULL_PROGRESS": "plain",
+                "SKYSHIELD_PULL_IDLE_TIMEOUT": "2",
+                "SKYSHIELD_PULL_ATTEMPTS": "2",
+            }):
+                updater.pull_images_with_progress([("nginx", img_cached), ("server", img_pull)], "应用镜像", log_buf)
+            self.assertNotIn(img_cached, mock.pull_counts)
+            self.assertEqual(mock.pull_counts[img_pull], 1)
+        log_text = log_buf.getvalue().decode("utf-8")
+        self.assertIn("CACHED " + img_cached, log_text)
+        self.assertIn("DONE " + img_pull, log_text)
+
+    def test_release_source_supports_custom_registry_with_bearer_auth(self):
+        rev = "b" * 40
+        config_bytes = json.dumps({
+            "os": "linux",
+            "architecture": "amd64",
+            "config": {"Labels": {"org.opencontainers.image.revision": rev}},
+        }).encode("utf-8")
+        config_digest = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+        manifest_bytes = json.dumps({"config": {"digest": config_digest}}).encode("utf-8")
+        manifest_digest = "sha256:" + hashlib.sha256(manifest_bytes).hexdigest()
+
+        def fake_fetch(url, *, accept, token=None, redirect_host=None):
+            if url.endswith("/manifests/sha-" + rev[:12]) and not token:
+                raise urllib.error.HTTPError(
+                    url, 401, "Unauthorized",
+                    {"WWW-Authenticate": 'Bearer realm="https://auth.mirror.example/token",service="mirror",scope="repository:team/skyshield-server:pull"'},
+                    None,
+                )
+            if url.startswith("https://auth.mirror.example/token"):
+                return json.dumps({"token": "tok-123"}).encode("utf-8")
+            if url.endswith("/manifests/sha-" + rev[:12]) and token == "tok-123":
+                return manifest_bytes
+            if url.endswith("/blobs/" + config_digest) and token == "tok-123":
+                return config_bytes
+            raise AssertionError(f"unexpected url: {url}")
+
+        with patch.object(release_source, "fetch", side_effect=fake_fetch):
+            ref = release_source.published_image("server", rev, registry="mirror.example/team")
+        self.assertEqual(ref, f"mirror.example/team/skyshield-server@{manifest_digest}")
+
+    def test_probe_nginx_ready_respects_health_and_detects_unreachable_port(self):
+        self.assertTrue(updater.probe_nginx_ready({"State": {"Health": {"Status": "healthy"}}}))
+        self.assertFalse(updater.probe_nginx_ready({"State": {"Health": {"Status": "unhealthy"}}}))
+        # Unreachable loopback port fails readiness cleanly instead of blindly passing.
+        self.assertFalse(updater.probe_nginx_ready({
+            "State": {"Running": True},
+            "HostConfig": {"PortBindings": {"443/tcp": [{"HostIp": "127.0.0.1", "HostPort": "1"}]}},
+        }))
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ export function IntranetProjects() {
             <TableHeader>
               <TableRow>
                 <TableHead>项目 / 组织</TableHead><TableHead>扫描范围</TableHead><TableHead>主机</TableHead>
-                <TableHead>服务</TableHead><TableHead>发现</TableHead><TableHead>BloodHound</TableHead><TableHead>操作</TableHead>
+                <TableHead>服务</TableHead><TableHead>发现</TableHead><TableHead>操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -46,13 +46,12 @@ export function IntranetProjects() {
                   <TableCell className="tabular-nums">{project.hostCount}</TableCell>
                   <TableCell className="tabular-nums">{project.serviceCount}</TableCell>
                   <TableCell className="tabular-nums">{project.findingCount}</TableCell>
-                  <TableCell>{project.bloodhoundMcpId ? "已绑定" : "—"}</TableCell>
                   <TableCell>
                     <Button variant="ghost" size="sm" onClick={() => setDialogId(project.id)}>查看资产</Button>
                   </TableCell>
                 </TableRow>
               ))}
-              {!query.data.projects.length && <TableRow><TableCell colSpan={7} className="py-10 text-center text-muted-foreground">暂无项目</TableCell></TableRow>}
+              {!query.data.projects.length && <TableRow><TableCell colSpan={6} className="py-10 text-center text-muted-foreground">暂无项目</TableCell></TableRow>}
             </TableBody>
           </Table>
           <TablePagination page={page} pageSize={size} total={query.data.totalSize} onPageChange={setPage} onPageSizeChange={value => { setSize(value); setPage(1) }} />

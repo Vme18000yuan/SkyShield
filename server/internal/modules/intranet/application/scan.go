@@ -6,7 +6,6 @@ import (
 )
 
 type Scan struct {
-	InputPayload     []byte          `json:"-"`
 	InputFilename    string          `json:"inputFilename,omitempty"`
 	InputDigest      string          `json:"-"`
 	ID               string          `json:"id"`
@@ -31,16 +30,13 @@ type Scan struct {
 	FinishedAt       *time.Time      `json:"finishedAt"`
 }
 type CreateScan struct {
-	InputPayload  []byte      `json:"-"`
-	InputFilename string      `json:"-"`
-	InputDigest   string      `json:"-"`
-	RequestID     string      `json:"requestId"`
-	Mode          string      `json:"mode"`
-	Targets       []string    `json:"targets"`
-	Ports         []int       `json:"ports"`
-	Options       ScanOptions `json:"options"`
-	TaskID        *int64      `json:"-"`
-	ExecutionID   string      `json:"-"`
+	RequestID   string      `json:"requestId"`
+	Mode        string      `json:"mode"`
+	Targets     []string    `json:"targets"`
+	Ports       []int       `json:"ports"`
+	Options     ScanOptions `json:"options"`
+	TaskID      *int64      `json:"-"`
+	ExecutionID string      `json:"-"`
 }
 type Observation struct {
 	ID         string          `json:"id"`
@@ -65,16 +61,15 @@ type GraphEdge struct {
 	Kind   string `json:"kind"`
 	Label  string `json:"label"`
 }
-type DirectoryGraph struct {
-	SourceConnectionID string      `json:"sourceConnectionId,omitempty"`
-	Nodes              []GraphNode `json:"nodes"`
-	Edges              []GraphEdge `json:"edges"`
-	Truncated          bool        `json:"truncated"`
-	ObservedAt         time.Time   `json:"observedAt"`
+type TopologyGraph struct {
+	InventorySource *InventorySource `json:"inventorySource,omitempty"`
+	Nodes           []GraphNode      `json:"nodes"`
+	Edges           []GraphEdge      `json:"edges"`
+	Truncated       bool             `json:"truncated"`
+	ObservedAt      time.Time        `json:"observedAt"`
 }
 type ScanOutput struct {
 	Observations  []Observation
-	Graph         *DirectoryGraph
 	Diagnostic    string
 	EngineVersion string
 	Incomplete    bool
@@ -85,16 +80,11 @@ type Capability struct {
 	Message  string   `json:"message"`
 	Features []string `json:"features,omitempty"`
 }
-type BloodhoundConnection struct {
-	ID   string `json:"id"`
-	Name string `json:"displayName"`
-}
 type Capabilities struct {
-	Fscan      Capability             `json:"fscan"`
-	Impacket   Capability             `json:"impacket"`
-	Netexec    Capability             `json:"netexec"`
-	Bloodhound []BloodhoundConnection `json:"bloodhound"`
-	Executor   string                 `json:"executor"`
+	Fscan    Capability `json:"fscan"`
+	Impacket Capability `json:"impacket"`
+	Netexec  Capability `json:"netexec"`
+	Executor string     `json:"executor"`
 }
 type Run struct {
 	ID        string    `json:"id"`

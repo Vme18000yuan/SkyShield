@@ -381,7 +381,6 @@ export function AppSidebar({ warmup = false, ...props }: React.ComponentProps<ty
                     { title: t('networkOverview'), url: `${workbench.base}/overview/`, icon: semanticIcons.navigation.overview },
                     { title: t('networkProjects'), url: `${workbench.base}/projects/`, icon: semanticIcons.concept.asset },
                     { title: t('networkAssets'), url: `${workbench.base}/assets/`, icon: semanticIcons.concept.workflow },
-                    { title: 'BloodHound', url: `${workbench.base}/directory/`, icon: semanticIcons.concept.workflow },
                     { title: t('aiTasks'), url: `${workbench.base}/tasks/`, icon: semanticIcons.concept.scheduledScan },
                 ] : workbench.base === "/firmware-audit" ? [
                     { title: "项目概况", url: `${workbench.base}/overview/`, icon: semanticIcons.navigation.overview },

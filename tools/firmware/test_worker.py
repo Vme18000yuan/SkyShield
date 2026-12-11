@@ -147,6 +147,17 @@ class BoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not allowed'):
             worker.analyze(response)
 
+    def test_grype_db_detection_requires_vulnerability_db_file(self):
+        empty = worker.WORK / 'empty-db'
+        empty.mkdir()
+        self.assertFalse(worker.has_grype_db(empty))
+        populated = worker.WORK / 'pop-db' / '6'
+        populated.mkdir(parents=True)
+        (populated / 'vulnerability.db').write_bytes(b'sqlite')
+        self.assertTrue(worker.has_grype_db(worker.WORK / 'pop-db'))
+        with patch.dict('os.environ', {'GRYPE_DB_CACHE_DIR': str(worker.WORK / 'pop-db')}):
+            self.assertEqual(worker.resolve_grype_db_dir(), worker.WORK / 'pop-db')
+
 
 if __name__ == '__main__':
     unittest.main()

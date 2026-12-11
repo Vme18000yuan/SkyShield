@@ -12,16 +12,18 @@ type Store interface {
 	ListProjects(context.Context, int, int, int, int) ([]Project, int64, error)
 	DeleteProject(context.Context, int, string) error
 	Overview(context.Context, int, int, string) (Overview, error)
+	Inventory(context.Context, int, string, int, int) (*Inventory, error)
 	Hosts(context.Context, int, string, int, int) ([]Host, int64, error)
 	Services(context.Context, int, string, int, int) ([]Service, int64, error)
 	Findings(context.Context, int, string, int, int) ([]Finding, int64, error)
 	Observations(context.Context, int, string, string, int, int) ([]Observation, int64, error)
 	Observation(context.Context, int, string, string) (*Observation, error)
-	Directory(context.Context, int, string) (*DirectoryGraph, error)
 	CreateScan(context.Context, int, Project, CreateScan) (*Scan, error)
 	Scans(context.Context, int, string, int, int) ([]Scan, int64, error)
 	GetScan(context.Context, int, string, string) (*Scan, error)
 	CancelScan(context.Context, int, string, string) (*Scan, error)
+	CancelScans(context.Context, int, string) (int64, error)
+	ExpireScans(context.Context) error
 	ClaimScan(context.Context) (*Scan, *Project, error)
 	RenewScan(context.Context, Scan, string) (bool, error)
 	FinishScan(context.Context, Scan, ScanOutput, error) error
@@ -35,6 +37,5 @@ type Store interface {
 }
 type Scanner interface {
 	Capabilities(context.Context, int) (Capabilities, error)
-	BloodhoundStatus(context.Context, Project) (Capability, error)
 	Scan(context.Context, Project, Scan, func(string)) (ScanOutput, error)
 }

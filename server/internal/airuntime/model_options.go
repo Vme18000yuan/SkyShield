@@ -20,6 +20,7 @@ import (
 // RuntimeModelOptions carries ARTEX harness settings alongside the provider,
 // so model settings change actual runs rather than only the editor.
 type RuntimeModelOptions struct {
+	Format         llm.Format
 	ContextWindow  int
 	MaxTokens      int
 	NonStreaming   bool
@@ -64,7 +65,7 @@ type configuredProvider struct {
 }
 
 func ConfigureProvider(base llm.Provider, config agent.Config, policy artexdb.LLMRetryPolicy, noa bool) llm.Provider {
-	return &configuredProvider{base: base, config: config, options: RuntimeModelOptions{ContextWindow: config.CompactionWindow(), MaxTokens: config.MaxTokens, NonStreaming: !config.Stream, NoaCompaction: noa, IntentRetry: policy.Intent, StreamAttempts: config.Retry.StreamAttempts, StreamInterval: config.Retry.StreamInterval}}
+	return &configuredProvider{base: base, config: config, options: RuntimeModelOptions{Format: config.Format, ContextWindow: config.CompactionWindow(), MaxTokens: config.MaxTokens, NonStreaming: !config.Stream, NoaCompaction: noa, IntentRetry: policy.Intent, StreamAttempts: config.Retry.StreamAttempts, StreamInterval: config.Retry.StreamInterval}}
 }
 func (p *configuredProvider) RuntimeModelOptions() RuntimeModelOptions { return p.options }
 func (p *configuredProvider) ContextWindowTokens() int                 { return p.options.ContextWindow }
@@ -129,6 +130,14 @@ func (p *configuredProvider) Stream(ctx context.Context, req llm.CompletionReque
 		req = p.request(req)
 		if err := p.checkWindow(req); err != nil {
 			yield(llm.StreamEvent{}, err)
+			return
+		}
+		if llm.IsSingleAttempt(ctx) {
+			for event, err := range p.base.Stream(ctx, req) {
+				if !yield(event, p.redact(err)) || err != nil {
+					return
+				}
+			}
 			return
 		}
 		retries := 2

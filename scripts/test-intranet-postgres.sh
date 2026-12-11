@@ -3,7 +3,7 @@ set -euo pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 go_cmd="${TIANQIONG_GO:-go}"
-test_pattern="TestIntranet(Workbench|ProjectScope|Overview)Postgres|TestFrozenMigrationBaselineUsesNumberedPairsAndManifestChecksums"
+test_pattern="TestIntranet(Workbench|ProjectScope|Overview|Inventory|Cancellation|Retirement)Postgres|TestFrozenMigrationBaselineUsesNumberedPairsAndManifestChecksums"
 pg_bin="${TIANQIONG_POSTGRES_BIN:-}"
 if [[ -z "$pg_bin" ]]; then
   for version in 18 17 16 15 14; do

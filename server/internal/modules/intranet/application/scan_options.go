@@ -10,7 +10,7 @@ import (
 )
 
 // ScanOptions is an immutable, per-scan execution plan. Enabling one capability
-// does not enable the others, or change discovery/BloodHound jobs.
+// does not enable the others, or change discovery jobs.
 type ScanOptions struct {
 	InventoryTool string               `json:"inventoryTool,omitempty"`
 	InventoryPort int                  `json:"inventoryPort,omitempty"`
@@ -49,6 +49,9 @@ func (o *ScanOptions) UnmarshalJSON(data []byte) error {
 }
 
 func NormalizeScanOptions(mode string, o ScanOptions) (ScanOptions, error) {
+	if mode != "discovery" && mode != "assessment" {
+		return ScanOptions{}, ErrInvalid
+	}
 	o.InventoryTool = strings.TrimSpace(o.InventoryTool)
 	o.Reason = strings.TrimSpace(o.Reason)
 	o.POCFilter = strings.TrimSpace(o.POCFilter)

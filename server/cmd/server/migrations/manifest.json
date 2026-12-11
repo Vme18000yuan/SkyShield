@@ -807,6 +807,34 @@
       "up": "000115_personal_tool_workspaces.up.sql",
       "down": "000115_personal_tool_workspaces.down.sql",
       "checksum": "sha256:f6e31c5e517182241b2ee33aef112eb91d5f2d417d40fd3b924ae16be5e69ddf"
+    },
+    {
+      "id": "000116",
+      "slug": "intranet_pending_domain",
+      "up": "000116_intranet_pending_domain.up.sql",
+      "down": "000116_intranet_pending_domain.down.sql",
+      "checksum": "sha256:bbdc6de47f116c0bbf88b88b17ecf3544210cfdaa0d95b19d72bef0c55df9191"
+    },
+    {
+      "id": "000117",
+      "slug": "intranet_inventory_snapshots",
+      "up": "000117_intranet_inventory_snapshots.up.sql",
+      "down": "000117_intranet_inventory_snapshots.down.sql",
+      "checksum": "sha256:4fe298d2b7000963601d91955240d540f8ea737fa9443fde2a4e3310d0ec7c53"
+    },
+    {
+      "id": "000118",
+      "slug": "retire_bloodhound",
+      "up": "000118_retire_bloodhound.up.sql",
+      "down": "000118_retire_bloodhound.down.sql",
+      "checksum": "sha256:c11500263b5ee63a9f2eafdf1c1e04517ee704784afe858aca6e133f609b8c36"
+    },
+    {
+      "id": "000119",
+      "slug": "remove_retired_bloodhound_mcp",
+      "up": "000119_remove_retired_bloodhound_mcp.up.sql",
+      "down": "000119_remove_retired_bloodhound_mcp.down.sql",
+      "checksum": "sha256:ee76a0eed490f7addf3596d0bbe9a0810b2226e58f6f95def1311342c93cd92c"
     }
   ]
 }

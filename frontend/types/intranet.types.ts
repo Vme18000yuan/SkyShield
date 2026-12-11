@@ -1,15 +1,16 @@
 export interface IntranetProject {
   id: string; displayName: string; description: string
   organizationId: number; organizationName: string; assetId: string
-  cidrs: string[]; targetInputs?: string[]; ports: number[]; canEditScope?: boolean; bloodhoundMcpId: string; domainSid: string
+  cidrs: string[]; targetInputs?: string[]; ports: number[]; canEditScope?: boolean
   hostCount: number; serviceCount: number; findingCount: number; createdAt: string
+  activeScanCount?: number
 }
 export interface IntranetProjectInput {
   displayName: string; description: string; organizationId: number
-  cidrs: string[]; targetInputs?: string[]; ports: number[]; bloodhoundMcpId: string; domainSid: string
+  cidrs: string[]; targetInputs?: string[]; ports: number[]
 }
 export type IntranetProjectScope = Pick<IntranetProject, "cidrs" | "ports">
-export type IntranetProjectSettings = Pick<IntranetProject, "description" | "bloodhoundMcpId" | "domainSid">
+export type IntranetProjectSettings = Pick<IntranetProject, "description">
 export type IntranetScopeUpdate = IntranetProjectScope & {
   previous: IntranetProjectScope
   targetInputs?: string[]
@@ -24,15 +25,15 @@ export interface IntranetOverview {
   runningScans: number; completedScans: number; failedScans: number
 }
 export interface IntranetCapability { ready: boolean; version: string; message: string; features?: string[] }
-export interface IntranetCapabilities { fscan: IntranetCapability; impacket?: IntranetCapability; netexec?: IntranetCapability; bloodhound: { id: string; displayName: string }[]; executor: string }
-export type IntranetScanMode = "discovery" | "assessment" | "bloodhound"
+export interface IntranetCapabilities { fscan: IntranetCapability; impacket?: IntranetCapability; netexec?: IntranetCapability; executor: string }
+export type IntranetScanMode = "discovery" | "assessment"
 export interface IntranetScanOptions {
   inventoryTool?: "impacket" | "netexec"; inventoryPort?: number
   services?: string[]; bruteForce?: boolean; webPoc?: boolean; pocFilter?: string
   redisExploit?: { writePath: string; writeContent: string }; reason?: string
 }
 export interface IntranetScan {
-  id: string; projectId: string; taskId?: string; requestId: string; mode: IntranetScanMode
+  id: string; projectId: string; taskId?: string; requestId: string; mode: IntranetScanMode | "bloodhound" // Historical records only.
   targets: string[]; ports: number[]; status: "queued" | "running" | "cancelling" | "cancelled" | "succeeded" | "partial" | "failed"
   phase: string; engineVersion: string; diagnostic: string; observationCount: number; findingCount: number
   inputFilename?: string; createdAt: string; startedAt: string | null; finishedAt: string | null
@@ -45,6 +46,7 @@ export interface IntranetFinding { id: string; displayName: string; severity: st
 export interface IntranetObservation { id: string; scanId: string; ip: string; port: number; kind: string; status: string; details: Record<string, unknown>; observedAt: string }
 export interface IntranetRun { id: string; projectId: string; taskId: string; status: string; goal: string; report: string; createdAt: string }
 export interface IntranetGraph {
+  inventorySource?: { scanId: string; finishedAt: string }
   nodes: { id: string; label: string; kind: string; details?: Record<string, unknown> }[]
   edges: { id: string; source: string; target: string; kind: string; label: string }[]
   truncated: boolean; observedAt: string

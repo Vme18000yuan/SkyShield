@@ -1,5 +1,5 @@
 import { api } from "@/lib/api-client"
-import type { IntranetCapabilities, IntranetCapability, IntranetCollections, IntranetGraph, IntranetOverview, IntranetProject, IntranetProjectInput, IntranetRun, IntranetScan, IntranetScanInput, IntranetScopeUpdate } from "@/types/intranet.types"
+import type { IntranetCapabilities, IntranetCollections, IntranetGraph, IntranetOverview, IntranetProject, IntranetProjectInput, IntranetRun, IntranetScan, IntranetScanInput, IntranetScopeUpdate } from "@/types/intranet.types"
 
 const identifier = (id: string) => { if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw new Error("无效的内网资源 ID"); return id }
 const base = (id: string) => `/intranetProjects/${identifier(id)}`
@@ -19,13 +19,9 @@ export const IntranetService = {
   },
   scan: async ({ id, input }: { id: string; input: IntranetScanInput }) => (await api.post<IntranetScan>(`${base(id)}/scans`, { ...input, requestId: identifier(input.requestId) })).data,
   cancel: async ({ id, scan }: { id: string; scan: string }) => (await api.post<IntranetScan>(`${base(id)}/scans/${identifier(scan)}/cancel`, {})).data,
-  graph: async (id: string, kind: "topology" | "directory") => (await api.get<IntranetGraph>(`${base(id)}/${kind}`)).data,
-  bloodhound: async (id: string) => (await api.get<IntranetCapability>(`${base(id)}/bloodhound`)).data,
-  importDirectory: async ({ id, file, requestId }: { id: string; file: File; requestId: string }) => {
-    if (!/\.(zip|json)$/i.test(file.name) || file.size > 32 * 1024 * 1024 || !file.size) throw new Error("请选择不超过 32 MiB 的 SharpHound ZIP 或 JSON 文件")
-    const data = new FormData(); data.append("file", file); data.append("requestId", identifier(requestId))
-    return (await api.post<IntranetScan>(`${base(id)}/bloodhound`, data, { headers: { "Content-Type": undefined }, timeout: 120000 })).data
-  },
+  cancelScans: async (id: string) => (await api.post<{ requestedCount: number }>(`${base(id)}/scans/cancel`, {})).data,
+  getScan: async (id: string, scan: string) => (await api.get<IntranetScan>(`${base(id)}/scans/${identifier(scan)}`)).data,
+  graph: async (id: string, kind: "topology") => (await api.get<IntranetGraph>(`${base(id)}/${kind}`)).data,
   runs: async (id: string) => (await api.get<{ runs: IntranetRun[] }>(`${base(id)}/runs`)).data,
   createRun: async (id: string, input: { requestId: string; goal: string; llmProfileIds: string[]; conversation?: boolean }) => (await api.post<IntranetRun>(`${base(id)}/runs`, { ...input, requestId: identifier(input.requestId) })).data,
 }

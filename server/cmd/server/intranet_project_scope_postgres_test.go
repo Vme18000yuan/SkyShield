@@ -113,15 +113,6 @@ func TestIntranetProjectScopePostgres(t *testing.T) {
 	_, err = store.CancelScan(ctx, owner, p.ID, next.ID)
 	must(err)
 
-	// Both connections can serve the same SID. A cache from one must never appear under the other.
-	const tenant = "00000000-0000-0000-0000-000000000001"
-	const sid = "S-1-5-21-7-8-9"
-	first, second := uuid.NewString(), uuid.NewString()
-	for _, id := range []string{first, second} {
-		must(db.Exec(`INSERT INTO ai_mcp_server(id,tenant_id,name,endpoint,enabled,created_by) VALUES(?,?,?,'https://example.invalid',true,?)`, id, tenant, id, owner).Error)
-		must(db.Exec(`INSERT INTO ai_mcp_server_agent(tenant_id,server_id,agent_key) VALUES(?,?,'internal_pentest')`, tenant, id).Error)
-	}
-	facade.Scanner = intranetTestScanner{connections: []app.BloodhoundConnection{{ID: first}, {ID: second}}}
 	settingsChange := func(base *app.Project, settings app.ProjectSettings) app.UpdateProjectScope {
 		previous := base.Settings()
 		return app.UpdateProjectScope{Previous: base.Scope(), ProjectScope: base.Scope(), Settings: &settings, PreviousSettings: &previous}
@@ -131,18 +122,8 @@ func TestIntranetProjectScopePostgres(t *testing.T) {
 		must(err)
 		return current
 	}
-	graphSize := func(want int) {
-		t.Helper()
-		graph, err := store.Directory(ctx, owner, p.ID)
-		must(err)
-		if len(graph.Nodes) != want {
-			t.Fatalf("expected %d nodes for the current binding, got %d", want, len(graph.Nodes))
-		}
-	}
 	base := reload()
-	original := app.ProjectSettings{Description: "原始备注", BloodhoundMCPID: first, DomainSID: sid}
-	save(settingsChange(base, app.ProjectSettings{BloodhoundMCPID: first}), http.StatusBadRequest)
-	save(settingsChange(base, app.ProjectSettings{BloodhoundMCPID: uuid.NewString(), DomainSID: sid}), http.StatusConflict)
+	original := app.ProjectSettings{Description: "原始备注"}
 	save(settingsChange(base, original), http.StatusOK)
 	bound := reload()
 	if bound.Settings() != original {
@@ -156,16 +137,8 @@ func TestIntranetProjectScopePostgres(t *testing.T) {
 	if bound.Settings() != original || !slices.Equal(bound.PortNumbers(), legacy.Ports) {
 		t.Fatal("legacy scope-only edit lost settings")
 	}
-	_, err = facade.CreateProject(ctx, owner, app.CreateProject{DisplayName: "重复域", OrganizationID: org, CIDRs: []string{"192.0.2.1"}, BloodhoundMCPID: first, DomainSID: sid})
-	if !errors.Is(err, app.ErrDomainBound) {
-		t.Fatalf("expected binding uniqueness conflict, got %v", err)
-	}
-	must(db.Exec(`INSERT INTO intranet_directory_snapshot(project_id,scan_id,domain_sid,graph) VALUES(?,?,?,?::jsonb)`, p.ID, scan.ID, sid, `{"nodes":[{"id":"fixture"}],"edges":[]}`).Error)
-	graphSize(1)
-	pending, err := facade.CreateScan(ctx, owner, p.ID, app.CreateScan{RequestID: uuid.NewString(), Mode: "bloodhound"})
+	pending, err := facade.CreateScan(ctx, owner, p.ID, app.CreateScan{RequestID: uuid.NewString(), Mode: "discovery"})
 	must(err)
-	otherBinding := app.ProjectSettings{Description: "修改的备注", BloodhoundMCPID: second, DomainSID: sid}
-	save(settingsChange(bound, otherBinding), http.StatusConflict)
 	newNotes := original
 	newNotes.Description = strings.Repeat("测", 4000)
 	save(settingsChange(bound, newNotes), http.StatusOK)
@@ -176,18 +149,7 @@ func TestIntranetProjectScopePostgres(t *testing.T) {
 	save(settingsChange(reload(), longNotes), http.StatusBadRequest)
 	_, err = store.CancelScan(ctx, owner, p.ID, pending.ID)
 	must(err)
-	rebind := settingsChange(reload(), otherBinding)
-	save(rebind, http.StatusOK)
-	save(rebind, http.StatusOK)
-	graphSize(0)
-	_, err = store.CreateScan(ctx, owner, *bound, app.CreateScan{RequestID: uuid.NewString(), Mode: "bloodhound"})
-	if !errors.Is(err, app.ErrScopeChanged) {
-		t.Fatalf("stale directory binding accepted: %v", err)
-	}
-	save(settingsChange(reload(), original), http.StatusOK)
-	graphSize(1)
 	save(settingsChange(reload(), app.ProjectSettings{}), http.StatusOK)
-	graphSize(0)
 	if got := reload().Settings(); got != (app.ProjectSettings{}) {
 		t.Fatalf("cleared settings not persisted: %+v", got)
 	}

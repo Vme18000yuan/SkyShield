@@ -7,20 +7,13 @@ import (
 	"time"
 )
 
-func (f *Facade) Topology(ctx context.Context, user int, id string) (*DirectoryGraph, error) {
-	p, e := f.Store.GetProject(ctx, user, id, false)
+func (f *Facade) Topology(ctx context.Context, user int, id string) (*TopologyGraph, error) {
+	inventory, e := f.Store.Inventory(ctx, user, id, 300, 500)
 	if e != nil {
 		return nil, e
 	}
-	hosts, hostCount, e := f.Store.Hosts(ctx, user, id, 1, 300)
-	if e != nil {
-		return nil, e
-	}
-	services, serviceCount, e := f.Store.Services(ctx, user, id, 1, 500)
-	if e != nil {
-		return nil, e
-	}
-	out := &DirectoryGraph{Nodes: []GraphNode{}, Edges: []GraphEdge{}, Truncated: hostCount > 300 || serviceCount > 500, ObservedAt: time.Now().UTC()}
+	p := inventory.Project
+	out := &TopologyGraph{Nodes: []GraphNode{}, Edges: []GraphEdge{}, Truncated: inventory.HostCount > 300 || inventory.ServiceCount > 500, ObservedAt: time.Now().UTC(), InventorySource: inventory.Source}
 	org := fmt.Sprintf("org:%d", p.OrganizationID)
 	root := "project:" + p.ID
 	out.Nodes = append(out.Nodes, GraphNode{ID: org, Label: p.OrganizationName, Kind: "organization"}, GraphNode{ID: root, Label: p.DisplayName, Kind: "project"})
@@ -34,7 +27,7 @@ func (f *Facade) Topology(ctx context.Context, user int, id string) (*DirectoryG
 		edge(root, key, "授权范围", "scope")
 	}
 	included := map[string]bool{}
-	for _, h := range hosts {
+	for _, h := range inventory.Hosts {
 		key := "host:" + h.IP
 		included[h.IP] = true
 		out.Nodes = append(out.Nodes, GraphNode{ID: key, Label: h.IP, Kind: "host", Details: map[string]any{"hostname": h.Hostname, "operatingSystem": h.OperatingSystem, "assetId": fmt.Sprint(h.AssetID), "lastSeenAt": h.LastSeenAt}})
@@ -47,7 +40,7 @@ func (f *Facade) Topology(ctx context.Context, user int, id string) (*DirectoryG
 			}
 		}
 	}
-	for _, service := range services {
+	for _, service := range inventory.Services {
 		if !included[service.IP] {
 			out.Truncated = true
 			continue
