@@ -15,6 +15,7 @@ func RegisterAIWorkbenchRoutes(protected *gin.RouterGroup, h *handler.Conversati
 	protected.POST("/aiChatAttachments", h.Upload)
 	for _, prefix := range []string{"/aiConversations/:conversation", "/aiTasks/:task"} {
 		protected.GET(prefix+"/files", h.WorkspaceFiles)
+		protected.DELETE(prefix+"/files", h.DeleteWorkspaceFile)
 		protected.GET(prefix+"/files/download", h.DownloadWorkspaceFile)
 	}
 	protected.GET("/aiConversations/:conversation/messages", h.Messages)

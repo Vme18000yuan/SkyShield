@@ -136,12 +136,18 @@ func TestWorkspaceFilesRejectTraversalLinksAndSpecialFiles(t *testing.T) {
 	}
 	store := NewChatFileStorage(root)
 	for _, relative := range []string{"../private.txt", "/etc/passwd", "a/../../private.txt", "a\\b", "a\x00b", "a\nb", "", "./private.txt"} {
+		if err := store.DeleteWorkspaceFile(t.Context(), 1, "session", fileTestConversation, relative, "directory"); !errors.Is(err, aiapp.ErrInvalidInput) {
+			t.Errorf("delete path %q: %v", relative, err)
+		}
 		_, err := store.OpenWorkspaceFile(context.Background(), 1, "session", fileTestConversation, relative)
 		if !errors.Is(err, aiapp.ErrInvalidInput) {
 			t.Errorf("path %q: %v", relative, err)
 		}
 	}
 	for _, relative := range []string{"linked-file", "linked-directory/private.txt", "pipe", "missing.txt"} {
+		if err := store.DeleteWorkspaceFile(t.Context(), 1, "session", fileTestConversation, relative, "file"); !errors.Is(err, aiapp.ErrWorkspaceFileNotFound) {
+			t.Errorf("delete path %q: %v", relative, err)
+		}
 		_, err := store.OpenWorkspaceFile(context.Background(), 1, "session", fileTestConversation, relative)
 		if !errors.Is(err, aiapp.ErrWorkspaceFileNotFound) {
 			t.Errorf("path %q: %v", relative, err)
@@ -162,5 +168,38 @@ func TestWorkspaceFilesRejectTraversalLinksAndSpecialFiles(t *testing.T) {
 	_, err = store.OpenWorkspaceFile(context.Background(), 1, "session", fileTestConversation, "private.txt")
 	if !errors.Is(err, aiapp.ErrWorkspaceFileNotFound) {
 		t.Fatalf("scope symlink: %v", err)
+	}
+	if err := store.DeleteWorkspaceFile(t.Context(), 1, "session", fileTestConversation, "private.txt", "file"); !errors.Is(err, aiapp.ErrWorkspaceFileNotFound) {
+		t.Fatalf("delete through scope symlink: %v", err)
+	}
+}
+
+func TestDeleteWorkspaceDirectoryKeepsSiblingsAndLinkTargets(t *testing.T) {
+	root := t.TempDir()
+	task := fileTestWorkspace(t, root, "task", "42")
+	other := fileTestWorkspace(t, root, "session", fileTestConversation)
+	store := NewChatFileStorage(root)
+	subdir := filepath.Join(task, "reports", "第一期", "nested")
+	if err := os.MkdirAll(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 300 {
+		writeWorkspaceFixture(t, filepath.Join(subdir, fmt.Sprintf("%d.txt", i)), []byte("generated"))
+	}
+	writeWorkspaceFixture(t, filepath.Join(task, "reports", "keep"), []byte("sibling"))
+	writeWorkspaceFixture(t, filepath.Join(other, "private"), []byte("other"))
+	if err := os.Symlink(other, filepath.Join(subdir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteWorkspaceFile(t.Context(), 1, "task", "42", "reports/第一期", "directory"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(subdir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selected subtree remains: %v", err)
+	}
+	for _, name := range []string{filepath.Join(task, "reports", "keep"), filepath.Join(other, "private")} {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatalf("unrelated file removed: %v", err)
+		}
 	}
 }

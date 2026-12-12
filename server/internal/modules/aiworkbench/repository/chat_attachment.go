@@ -2,9 +2,11 @@ package repository
 
 import (
 	"context"
+
 	"github.com/lib/pq"
 	aiapp "github.com/yyhuni/lunafox/server/internal/modules/aiworkbench/application"
 	assets "github.com/yyhuni/lunafox/server/internal/modules/assetregistry/application"
+	"gorm.io/gorm"
 )
 
 func (s *ConversationStore) AuthorizeAttachmentScope(ctx context.Context, user int, scope, id string) error {
@@ -44,4 +46,17 @@ func (s *ConversationStore) FindChatAttachments(ctx context.Context, user int, s
 	items := []aiapp.ChatAttachment{}
 	err := s.db.WithContext(ctx).Raw(`SELECT id::text,name,path,size FROM ai_chat_attachment WHERE tenant_id=? AND owner_user_id=? AND scope=? AND scope_id=? AND path=ANY(?::text[])`, assets.DefaultTenantID, user, scope, id, pq.StringArray(paths)).Scan(&items).Error
 	return items, err
+}
+
+// Roll back attachment record changes if the filesystem rejects the removal.
+// Match literal path components, including filenames containing % or _.
+func (s *ConversationStore) DeleteWorkspaceAttachments(ctx context.Context, user int, scope, id, relative string, remove func() error) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`DELETE FROM ai_chat_attachment
+			WHERE tenant_id=? AND owner_user_id=? AND scope=? AND scope_id=?
+			AND (path=? OR starts_with(path, ?))`, assets.DefaultTenantID, user, scope, id, relative, relative+"/").Error; err != nil {
+			return err
+		}
+		return remove()
+	})
 }

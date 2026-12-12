@@ -12,6 +12,7 @@ import (
 )
 
 var ErrWorkspaceFileNotFound = errors.New("workspace file not found")
+var ErrWorkspaceFileChanged = errors.New("workspace entry type changed")
 
 type WorkspaceFile struct {
 	DisplayName string    `json:"displayName"`
@@ -33,11 +34,13 @@ type WorkspaceDownload struct {
 
 type WorkspaceFileAccess interface {
 	AuthorizeAttachmentScope(context.Context, int, string, string) error
+	DeleteWorkspaceAttachments(ctx context.Context, user int, scope, id, relative string, remove func() error) error
 }
 
 type WorkspaceFileStorage interface {
 	ListWorkspaceFiles(context.Context, int, string, string, string, int, int) (WorkspaceFilePage, error)
 	OpenWorkspaceFile(context.Context, int, string, string, string) (*WorkspaceDownload, error)
+	DeleteWorkspaceFile(ctx context.Context, user int, scope, id, relative, kind string) error
 }
 
 type WorkspaceFilesFacade struct {
@@ -96,4 +99,20 @@ func (f *WorkspaceFilesFacade) Download(ctx context.Context, user int, scope, id
 		return nil, err
 	}
 	return f.files.OpenWorkspaceFile(ctx, user, scope, id, relative)
+}
+
+func (f *WorkspaceFilesFacade) Delete(ctx context.Context, user int, scope, id, relative, kind string) error {
+	if !ValidWorkspacePath(relative, false) || (kind != "file" && kind != "directory") {
+		return ErrInvalidInput
+	}
+	if err := f.authorize(ctx, user, scope, id); err != nil {
+		return err
+	}
+	remove := func() error {
+		return f.files.DeleteWorkspaceFile(ctx, user, scope, id, relative, kind)
+	}
+	if relative == "uploads" || strings.HasPrefix(relative, "uploads/") {
+		return f.access.DeleteWorkspaceAttachments(ctx, user, scope, id, relative, remove)
+	}
+	return remove()
 }

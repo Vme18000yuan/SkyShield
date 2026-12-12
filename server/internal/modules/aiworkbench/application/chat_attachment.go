@@ -24,7 +24,7 @@ type ChatAttachment struct {
 	Abs  string `json:"abs,omitempty"`
 }
 type ChatAttachmentStore interface {
-	AuthorizeAttachmentScope(context.Context, int, string, string) error
+	WorkspaceFileAccess
 	SaveChatAttachment(context.Context, int, string, string, ChatAttachment) error
 	FindChatAttachments(context.Context, int, string, string, []string) ([]ChatAttachment, error)
 }

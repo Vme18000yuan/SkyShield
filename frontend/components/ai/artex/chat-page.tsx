@@ -102,6 +102,22 @@ const HISTORY_PAGE = 200;
 const MAX_LOADED_ACTIVITIES = 2000;
 const CONVERSATION_LIST_PAGE = 100;
 
+const CHAT_AGENT_ORDER = [
+  "auto",
+  "info_gatherer",
+  "pentest",
+  INTRANET_AGENT,
+  CODE_AUDIT_AGENT,
+  FIRMWARE_AGENT,
+  "retester",
+  "reporter",
+];
+
+function chatAgentRank(key: string): number {
+  const index = CHAT_AGENT_ORDER.indexOf(key);
+  return index === -1 ? CHAT_AGENT_ORDER.length : index;
+}
+
 // Which agent groups the user has collapsed in the left rail. Persisted so the
 // rail looks the same after a reload; unknown keys are harmless (a deleted agent
 // simply never renders a group again).
@@ -914,7 +930,14 @@ function ChatView({
         )}
         {running && <LiveBadge />}
         <SideQuestionButton side={side} />
-        <ConversationFiles key={conv.id} scope={sourceOnly ? "task" : "session"} scopeId={sourceOnly ? taskId.split(":")[0] : conv.id} running={running} />
+        <ConversationFiles
+          key={conv.id}
+          scope={sourceOnly ? "task" : "session"}
+          scopeId={sourceOnly ? taskId.split(":")[0] : conv.id}
+          running={running}
+          uploading={uploading}
+          onDeleted={(path) => setAttachments((items) => items.filter((item) => item.path !== path && !item.path.startsWith(path + "/")))}
+        />
         {sourceOnly ? <>
           <Button variant="outline" size="sm" onClick={() => setExplorationOpen(true)}><Network className="size-3.5" />探索链路图</Button>
           {firmwareOnly && <Button variant="outline" size="sm" render={<Link href={conv.firmware_project_id && conv.firmware_run_id ? `/firmware-audit/projects/${conv.firmware_project_id}/runs/${conv.firmware_run_id}/` : "/firmware-audit/projects/"} />}>固件项目与报告</Button>}
@@ -1392,7 +1415,10 @@ function ChatWorkspace() {
   // The credential processor runs as a background task rather than as a chat Agent.
   // Historical conversations still remain available through the conversation list.
   const chatAgents = React.useMemo(
-    () => agents.filter((a) => a.key !== "credential_processor" && (!a.builtin || a.role === "assistant")),
+    () =>
+      agents
+        .filter((a) => a.key !== "credential_processor" && (!a.builtin || a.role === "assistant"))
+        .sort((a, b) => chatAgentRank(a.key) - chatAgentRank(b.key)),
     [agents],
   );
   const agentFilterOptions = React.useMemo(() => {

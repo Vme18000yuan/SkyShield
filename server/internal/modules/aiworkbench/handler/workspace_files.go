@@ -22,6 +22,10 @@ func workspaceScope(c *gin.Context) (string, string) {
 }
 
 func workspaceFileResponseError(c *gin.Context, err error) {
+	if errors.Is(err, aiapp.ErrWorkspaceFileChanged) {
+		httpdto.Conflict(c, "File or directory changed. Refresh and try again.")
+		return
+	}
 	if errors.Is(err, aiapp.ErrWorkspaceFileNotFound) {
 		httpdto.NotFound(c, "File or directory not found")
 		return
@@ -51,6 +55,23 @@ func (h *ConversationHandler) WorkspaceFiles(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	httpdto.Success(c, page)
+}
+
+// DeleteWorkspaceFile removes one file or a confirmed directory tree.
+// DELETE /v1/aiConversations/:conversation/files
+// DELETE /v1/aiTasks/:task/files
+func (h *ConversationHandler) DeleteWorkspaceFile(c *gin.Context) {
+	user, ok := conversationUser(c)
+	if !ok {
+		return
+	}
+	scope, id := workspaceScope(c)
+	if err := h.files.Delete(c.Request.Context(), user, scope, id, c.Query("path"), c.Query("kind")); err != nil {
+		workspaceFileResponseError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	httpdto.Success(c, gin.H{"deleted": true})
 }
 
 // DownloadWorkspaceFile streams the original bytes as an attachment.

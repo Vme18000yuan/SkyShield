@@ -71,7 +71,13 @@ function TaskMainSessionsInner({ taskId, status, sourceOnly }: { taskId: string;
       </select>
       <Button size="sm" variant="outline" disabled={create.isPending || send.isPending} onClick={() => create.mutate()}>{t("newMainSession")}</Button>
       <SideQuestionButton side={side} />
-      <ConversationFiles scope="task" scopeId={taskId} running={running || status === "running"} />
+      <ConversationFiles
+        scope="task"
+        scopeId={taskId}
+        running={running || status === "running"}
+        uploading={uploading}
+        onDeleted={path => setAttachments(items => items.filter(item => item.path !== path && !item.path.startsWith(path + "/")))}
+      />
     </div>
     {(sessions.isError || messages.isError) && <p role="alert" className="text-sm text-destructive">{t("mainSessionError")}</p>}
     <div className="flex max-h-100 min-h-24 flex-col gap-2 overflow-y-auto rounded-md border bg-card p-3">

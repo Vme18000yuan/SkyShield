@@ -65,6 +65,7 @@ func TestAIResourceDeletionPostgres(t *testing.T) {
 	service := &app.ResourceDeletionService{Store: store, Files: infra.ResourceArtifacts{Root: root}}
 	conversations := repo.NewConversationStore(db)
 	chat := handler.NewConversationHandler(app.NewConversationFacade(conversations, nil, nil, nil))
+	chat.SetWorkspaceFiles(app.NewWorkspaceFilesFacade(conversations, infra.NewChatFileStorage(root)))
 	chat.Deletion = service
 	actor := owner
 	engine := gin.New()
@@ -96,6 +97,39 @@ func TestAIResourceDeletionPostgres(t *testing.T) {
 		put(filepath.Join("traffic", "conversation-"+id, "_index", "index.sqlite"))
 		return id, run, risk
 	}
+	t.Run("workspace deletion removes only matching attachment records", func(t *testing.T) {
+		id, _, _ := newChat()
+		otherID, _, _ := newChat()
+		file := "uploads/test_%.txt"
+		sibling := "uploads/testX123.txt"
+		for _, cid := range []string{id, otherID} {
+			for _, relative := range []string{file, sibling} {
+				put(filepath.Join("work", "sessions", cid, relative))
+				must(conversations.SaveChatAttachment(ctx, owner, "session", cid, app.ChatAttachment{
+					ID: uuid.NewString(), Name: filepath.Base(relative), Path: relative, Size: 16,
+				}))
+			}
+		}
+		check := func(cid string, want int) {
+			t.Helper()
+			items, err := conversations.FindChatAttachments(ctx, owner, "session", cid, []string{file, sibling})
+			must(err)
+			if len(items) != want || want == 1 && items[0].Path != sibling {
+				t.Fatalf("remaining attachments in %s: %+v", cid, items)
+			}
+		}
+		base := "/v1/aiConversations/" + id + "/files?path="
+		request(http.MethodDelete, base+"uploads/test_%25.txt&kind=directory", "", 409)
+		check(id, 2)
+		request(http.MethodDelete, base+"uploads/test_%25.txt&kind=file", "", 200)
+		check(id, 1)
+		request(http.MethodDelete, base+"uploads&kind=directory", "", 200)
+		check(id, 0)
+		check(otherID, 2)
+		if exists(filepath.Join("work", "sessions", id, "uploads")) || !exists(filepath.Join("work", "sessions", otherID, file)) {
+			t.Fatal("workspace file deletion crossed the selected directory boundary")
+		}
+	})
 	t.Run("conversation keeps vulnerability evidence and deletes actual files", func(t *testing.T) {
 		id, _, risk := newChat()
 		otherID, _, _ := newChat()

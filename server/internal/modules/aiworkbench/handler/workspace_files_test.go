@@ -44,6 +44,10 @@ func (a *fileScopeAccess) AuthorizeAttachmentScope(_ context.Context, user int, 
 	return aiapp.ErrConversationNotFound
 }
 
+func (a *fileScopeAccess) DeleteWorkspaceAttachments(_ context.Context, _ int, _, _, _ string, remove func() error) error {
+	return remove()
+}
+
 func TestWorkspaceFileHTTPContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	root := t.TempDir()
@@ -87,8 +91,8 @@ func TestWorkspaceFileHTTPContract(t *testing.T) {
 	// Exercise registration alongside the existing task routes (Gin wildcard
 	// conflicts otherwise only show up when the full server starts).
 	router.RegisterAITaskRoutes(group, &handler.TaskHandler{})
-	request := func(target, user, byteRange string) *workspaceRecorder {
-		req := httptest.NewRequest(http.MethodGet, target, nil)
+	do := func(method, target, user, byteRange string) *workspaceRecorder {
+		req := httptest.NewRequest(method, target, nil)
 		req.Header.Set("X-Test-User", user)
 		if byteRange != "" {
 			req.Header.Set("Range", byteRange)
@@ -96,6 +100,9 @@ func TestWorkspaceFileHTTPContract(t *testing.T) {
 		res := &workspaceRecorder{ResponseRecorder: httptest.NewRecorder()}
 		engine.ServeHTTP(res, req)
 		return res
+	}
+	request := func(target, user, byteRange string) *workspaceRecorder {
+		return do(http.MethodGet, target, user, byteRange)
 	}
 	for _, base := range []string{"/v1/aiConversations/" + testFileConversation, "/v1/aiTasks/42"} {
 		t.Run(base, func(t *testing.T) {
@@ -154,5 +161,32 @@ func TestWorkspaceFileHTTPContract(t *testing.T) {
 		if res := request(target, "owner", ""); res.Code != 404 {
 			t.Errorf("missing resource %s: %d", target, res.Code)
 		}
+	}
+	for _, base := range []string{"/v1/aiConversations/" + testFileConversation, "/v1/aiTasks/42"} {
+		remove := func(query, user string, want int) {
+			t.Helper()
+			res := do(http.MethodDelete, base+"/files?"+query, user, "")
+			if res.Code != want {
+				t.Fatalf("delete %s/%s as %q: %d %s", base, query, user, res.Code, res.Body.String())
+			}
+		}
+		before := access.calls
+		for _, query := range []string{"kind=directory", "kind=directory&path=.", "path=../outside&kind=file", "path=reports", "path=reports&kind=unknown"} {
+			remove(query, "owner", http.StatusBadRequest)
+		}
+		remove("path=reports&kind=directory", "", http.StatusUnauthorized)
+		if access.calls != before {
+			t.Fatal("invalid or anonymous delete reached workspace access")
+		}
+		remove("path=reports&kind=directory", "other", http.StatusNotFound)
+		remove("path=reports&kind=file", "owner", http.StatusConflict)
+		filePath := "path=" + url.QueryEscape("reports/"+filename)
+		remove(filePath+"&kind=directory", "owner", http.StatusConflict)
+		remove(filePath+"&kind=file", "owner", http.StatusOK)
+		if res := request(base+"/files/download?"+filePath, "owner", ""); res.Code != http.StatusNotFound {
+			t.Fatalf("deleted file remains downloadable: %d", res.Code)
+		}
+		remove("path=reports&kind=directory", "owner", http.StatusOK)
+		remove("path=reports&kind=directory", "owner", http.StatusNotFound)
 	}
 }

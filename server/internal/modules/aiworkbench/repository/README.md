@@ -1,6 +1,6 @@
 # Conversation storage
 
-## Workspace file downloads
+## Workspace files
 
 `GET /v1/aiConversations/:conversation/files` and
 `GET /v1/aiTasks/:task/files` list one directory; `path` is a canonical relative
@@ -21,6 +21,13 @@ traversal with `O_NOFOLLOW` rejects symlinks in all scope ancestors and artifact
 paths; special files are not listed or downloaded. Missing new workspaces list
 as empty without creating directories. Workbench chats share task files; ordinary
 chats use their own session directory, separate from tasks created by Auto.
+
+Use `DELETE` on the same `/files` endpoint with the listed `path` and
+`kind=file` or `kind=directory`. Directory deletion includes all descendants.
+The root cannot be deleted. A mismatched kind returns 409 so that a file
+selection cannot delete a replacement folder. Symlinks inside a deleted folder
+are unlinked without following their targets. Deleting an upload removes its
+attachment record in the same owner and scope. Conversation history is retained.
 
 ## Execution and transcripts
 

@@ -22,4 +22,7 @@ export const conversationFilesService = {
     (await api.get<ConversationFilePage>(base(scope, id), { params: { path, cursor, pageSize: 50 }, signal })).data,
   download: async (scope: WorkspaceFileScope, id: string, path: string, signal?: AbortSignal) =>
     (await api.get<Blob>(`${base(scope, id)}/download`, { params: { path }, responseType: "blob", timeout: 0, signal })).data,
+  delete: async (scope: WorkspaceFileScope, id: string, path: string, kind: ConversationFile["kind"]) => {
+    await api.delete(base(scope, id), { params: { path, kind } })
+  },
 }

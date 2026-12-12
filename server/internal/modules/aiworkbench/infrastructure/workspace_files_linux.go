@@ -27,6 +27,14 @@ func workspaceFileError(err error) error {
 	return err
 }
 
+func openWorkspaceDirectoryAt(parent *os.File, name string) (*os.File, error) {
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
 // Walk open directory descriptors without following symlinks, including the
 // tenant/user/scope ancestors. Renames cannot redirect an already opened parent.
 func (s *ChatFileStorage) workspaceDirectory(ctx context.Context, user int, scope, id, directory string) (*os.File, error) {
@@ -51,12 +59,12 @@ func (s *ChatFileStorage) workspaceDirectory(ctx context.Context, user int, scop
 			current.Close()
 			return nil, err
 		}
-		fd, err := unix.Openat(int(current.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		next, err := openWorkspaceDirectoryAt(current, part)
 		current.Close()
 		if err != nil {
 			return nil, workspaceFileError(err)
 		}
-		current = os.NewFile(uintptr(fd), part)
+		current = next
 	}
 	return current, nil
 }
@@ -127,15 +135,16 @@ func (s *ChatFileStorage) ListWorkspaceFiles(ctx context.Context, user int, scop
 	return out, nil
 }
 
-func (s *ChatFileStorage) OpenWorkspaceFile(ctx context.Context, user int, scope, id, relative string) (*aiapp.WorkspaceDownload, error) {
+func (s *ChatFileStorage) workspaceParent(ctx context.Context, user int, scope, id, relative string) (*os.File, error) {
 	if !aiapp.ValidWorkspacePath(relative, false) {
 		return nil, aiapp.ErrInvalidInput
 	}
-	directory := path.Dir(relative)
-	if directory == "." {
-		directory = ""
-	}
-	dir, err := s.workspaceDirectory(ctx, user, scope, id, directory)
+	directory, _ := path.Split(relative)
+	return s.workspaceDirectory(ctx, user, scope, id, strings.TrimSuffix(directory, "/"))
+}
+
+func (s *ChatFileStorage) OpenWorkspaceFile(ctx context.Context, user int, scope, id, relative string) (*aiapp.WorkspaceDownload, error) {
+	dir, err := s.workspaceParent(ctx, user, scope, id, relative)
 	if err != nil {
 		return nil, err
 	}
@@ -152,4 +161,64 @@ func (s *ChatFileStorage) OpenWorkspaceFile(ctx context.Context, user int, scope
 		return nil, aiapp.ErrWorkspaceFileNotFound
 	}
 	return &aiapp.WorkspaceDownload{File: aiapp.WorkspaceFile{DisplayName: name, Path: relative, Kind: "file", Size: info.Size(), ModifiedAt: info.ModTime().UTC()}, Reader: file}, nil
+}
+
+func (s *ChatFileStorage) DeleteWorkspaceFile(ctx context.Context, user int, scope, id, relative, kind string) error {
+	parent, err := s.workspaceParent(ctx, user, scope, id, relative)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	name := path.Base(relative)
+	var stat unix.Stat_t
+	if err := unix.Fstatat(int(parent.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return workspaceFileError(err)
+	}
+	// A stale file selection must never turn into a recursive deletion.
+	switch stat.Mode & unix.S_IFMT {
+	case unix.S_IFREG:
+		if kind != "file" {
+			return aiapp.ErrWorkspaceFileChanged
+		}
+		return workspaceFileError(unix.Unlinkat(int(parent.Fd()), name, 0))
+	case unix.S_IFDIR:
+		if kind != "directory" {
+			return aiapp.ErrWorkspaceFileChanged
+		}
+		return workspaceFileError(removeWorkspaceDirectory(ctx, parent, name))
+	default:
+		return aiapp.ErrWorkspaceFileNotFound
+	}
+}
+
+// Walk only pinned directory descriptors. Unlink nested symlinks themselves
+// without entering their targets, even when a writer replaces an entry.
+func removeWorkspaceDirectory(ctx context.Context, parent *os.File, name string) error {
+	dir, err := openWorkspaceDirectoryAt(parent, name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		names, err := dir.Readdirnames(128)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		for _, child := range names {
+			err := unix.Unlinkat(int(dir.Fd()), child, 0)
+			if errors.Is(err, unix.EISDIR) {
+				err = removeWorkspaceDirectory(ctx, dir, child)
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
 }
