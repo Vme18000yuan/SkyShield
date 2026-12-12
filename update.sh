@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-project_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+project_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 
 detect_term_width() {
   w=""
@@ -55,7 +55,7 @@ done
 
 progress="${SKYSHIELD_PULL_PROGRESS:-auto}"
 if [ "$progress" = auto ]; then
-  if [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then progress=tty; else progress=plain; fi
+  if [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then progress='tty'; else progress=plain; fi
 fi
 term_width=$(detect_term_width)
 landlock_fallback=$(detect_landlock_fallback)
@@ -81,7 +81,7 @@ if [ "$native" = 0 ] && command -v docker >/dev/null 2>&1; then
           *[Pp]ermission\ denied*)
             printf 'Error: Permission denied accessing Docker daemon (%s).\n' "$docker_sock" >&2
             printf 'Run with sudo (e.g. sudo ./update.sh --mode docker) or add your user to the docker group:\n' >&2
-            printf '  sudo usermod -aG docker "$USER" && newgrp docker\n' >&2
+            printf '  sudo usermod -aG docker "%s" && newgrp docker\n' "\$USER" >&2
             exit 1
             ;;
           *)
@@ -157,15 +157,35 @@ fi
 
 # Only the maintenance helper follows latest. Application images are resolved
 # from the official release and pinned to their verified immutable digests.
+pull_update_helper() {
+  attempts=${SKYSHIELD_PULL_ATTEMPTS:-3}
+  case "$attempts" in
+    [1-9]|1[0-9]|20) ;;
+    *) echo 'SKYSHIELD_PULL_ATTEMPTS must be an integer from 1 to 20.' >&2; return 2 ;;
+  esac
+  if [ "$progress" != tty ] && [ "$progress" != raw ]; then set -- --quiet "$@"; fi
+  attempt=1
+  while :; do
+    if docker pull "$@"; then return 0; else pull_status=$?; fi
+    case "$pull_status" in 130|143) return "$pull_status" ;; esac
+    if [ "$attempt" -ge "$attempts" ]; then
+      printf '维护镜像拉取失败，尚未开始升级。请检查 Docker 守护进程的代理和仓库连接。\n' >&2
+      if [ -f "$project_dir/docker-proxy.sh" ]; then
+        printf '运行 ./docker-proxy.sh status 查看当前镜像代理。\n' >&2
+      fi
+      return "$pull_status"
+    fi
+    attempt=$((attempt + 1))
+    printf '维护镜像拉取失败，2 秒后重试（%s/%s）。\n' "$attempt" "$attempts" >&2
+    sleep 2
+  done
+}
+
 registry="${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}"
 image="${SKYSHIELD_BOOTSTRAP_IMAGE:-${registry%/}/skyshield-bootstrap:latest}"
 if [ "$pull" = always ] || ! docker image inspect "$image" >/dev/null 2>&1; then
   printf 'Checking the update helper image (%s); cached layers will be reused.\n' "$image" >&2
-  if [ "$progress" = tty ] || [ "$progress" = raw ]; then
-    docker pull "$image"
-  else
-    docker pull --quiet "$image"
-  fi
+  pull_update_helper "$image"
 fi
 helper_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image" 2>/dev/null || true)
 if [ -n "$helper_digest" ]; then
