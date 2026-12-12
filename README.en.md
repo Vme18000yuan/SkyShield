@@ -20,13 +20,13 @@ The default URL is `http://127.0.0.1:3000`. Use `./local.sh status` and `./local
 
 ## Docker deployment
 
-The v0.1.4 release supports **Linux amd64 with Docker Engine 24 or newer** (Docker Engine 26+ for firmware analysis). Ubuntu is the recommended deployment environment, with 4 CPU cores, 16 GB RAM and 250 GB storage. Docker is the only host dependency; Compose, initialization tools, dictionaries and security tools are supplied by images.
+The v0.1.5 release supports **Linux amd64 with Docker Engine 24 or newer** (Docker Engine 26+ for firmware analysis). Ubuntu is the recommended deployment environment, with 4 CPU cores, 16 GB RAM and 250 GB storage. Docker is the only host dependency; Compose, initialization tools, dictionaries and security tools are supplied by images.
 
 ```bash
 docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock \
   -e PUBLIC_HOST=YOUR_SERVER_IP -e PUBLIC_PORT=8443 \
   --entrypoint /usr/local/bin/skyshield-release \
-  solder110/skyshield-bootstrap:v0.1.4 up
+  solder110/skyshield-bootstrap:v0.1.5 up
 ```
 
 Alternatively, download `deploy.sh` from the Release and run `PUBLIC_HOST=YOUR_SERVER_IP sh deploy.sh`. Use `status`, `logs server`, `stop` and `start` as script arguments. Open `https://YOUR_SERVER_IP:8443` (self-signed certificate). A fresh installation uses `admin` / `admin`; change the password after login.
@@ -56,9 +56,11 @@ server persistence. Failed saves offer retry; conflicts between windows or
 devices require a version choice. Each tool workspace supports up to 32 MiB,
 with an explicit warning if exceeded. Saved content has no automatic expiration.
 
-## Download conversation files
+## Manage conversation files
 
 Open a conversation and select **Conversation files** to browse directories and download reports, generated files and attachments directly to your computer, including with server and Docker deployments. Auto, built-in and custom agents are supported. Workbench conversations share their task workspace; the task's main conversation has the same entry point. Files from independent tasks created by Auto are available in those tasks' main conversations.
+
+To delete a file or folder, choose **Delete**, review its path and select **Confirm deletion**. Deleting a folder permanently removes every file and subfolder inside it. Deletions in a shared task workspace affect all conversations in that task. Conversation history is preserved.
 
 The list supports pagination, manual refresh and automatic refresh while the conversation runs. Only files saved in the selected conversation or task directory are listed; ask the agent to save a report if it exists only as chat text. Download after generation finishes to avoid incomplete files. Downloads preserve the original bytes and are not subject to the 128 KiB evidence snapshot limit.
 

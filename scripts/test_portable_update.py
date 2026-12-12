@@ -128,6 +128,44 @@ else:
                         for key in updater.PORTABLE_PROXY_KEYS:
                             self.assertEqual(service["environment"][key], "", (name, key))
 
+    def test_upgrade_resolves_local_proxy_after_postgres_is_ready_without_persisting_its_ip(self):
+        for proxy in ("http://127.0.0.1:7897", "http://localhost:7897", "http://[::1]:7897", "http://proxy:3128", ""):
+            with self.subTest(proxy=proxy), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
+                saved = state / "compose.runtime.json"
+                spec = {"services": {
+                    "bootstrap": {"networks": {"default": None}, "environment": {"HTTPS_PROXY": proxy, "DB_HOST": "postgres"}},
+                    "server": {"networks": {"default": None}, "environment": {"HTTPS_PROXY": ""}},
+                    "postgres": {"networks": {"default": None}},
+                }}
+                saved.write_text(json.dumps(spec))
+                launches = []
+
+                def launch(args, **kwargs):
+                    self.assertIn("--wait", args)
+                    self.assertEqual(args[args.index("--pull") + 1], "never")
+                    launches.append((args[-1], json.loads(Path(args[args.index("-f") + 1]).read_text())))
+
+                def inspect(service):
+                    self.assertEqual(service, "postgres")
+                    self.assertEqual(launches, [("postgres", spec)])
+                    return {"NetworkSettings": {"Networks": {"tianqiong_default": {"IPAddress": "172.22.0.7"}}}}
+
+                with patch.object(updater, "PORTABLE", True), patch.object(updater, "STATE", state), \
+                        patch.object(updater, "command", side_effect=launch), patch.object(updater, "container", side_effect=inspect):
+                    updater.start_portable_runtime(None)
+                self.assertEqual(json.loads(saved.read_text()), spec)
+                if proxy in ("", "http://proxy:3128"):
+                    self.assertEqual([item[1] for item in launches], [spec])
+                    continue
+                self.assertEqual(len(launches), 2)
+                actual = launches[-1][1]["services"]
+                self.assertEqual(actual["bootstrap"]["network_mode"], "host")
+                self.assertNotIn("networks", actual["bootstrap"])
+                self.assertEqual(actual["bootstrap"]["environment"], {"HTTPS_PROXY": proxy, "DB_HOST": "172.22.0.7"})
+                self.assertEqual(actual["server"], spec["services"]["server"])
+                self.assertEqual(actual["postgres"], spec["services"]["postgres"])
+
     def test_render_replaces_ports_and_pins_every_bootstrap_and_worker_reference(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
@@ -279,7 +317,13 @@ case "$1" in
     fi
     exit 0
     ;;
-  pull) printf "%s\\n" "$*" > "$CALL_LOG.pull" ;;
+  pull)
+    printf "%s\\n" "$*" >> "$CALL_LOG.pull"
+    if [ "${FAKE_PULL_FAIL:-}" = always ] || { [ "${FAKE_PULL_FAIL:-}" = once ] && [ "$(wc -l < "$CALL_LOG.pull")" -eq 1 ]; }; then
+      echo "registry: EOF" >&2
+      exit 42
+    fi
+    ;;
   run) printf "%s\\n" "$*" > "$CALL_LOG" ;;
   *) exit 90 ;;
 esac
@@ -321,6 +365,23 @@ esac
             )
             self.assertEqual(res_tty.returncode, 0, res_tty.stderr)
             self.assertFalse((root / "call.pull").read_text().startswith("pull --quiet"))
+
+            # A transient EOF must not cancel the upgrade; a terminal failure must
+            # not run a stale helper or lose the original pull exit code.
+            for mode, expected in (("once", 0), ("always", 42)):
+                with self.subTest(pull_failure=mode):
+                    (root / "call.pull").unlink(missing_ok=True)
+                    (root / "call").unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["sh", str(launcher), "--mode", "docker", "--confirm"],
+                        env=dict(env, FAKE_PULL_FAIL=mode, SKYSHIELD_PULL_ATTEMPTS="2"),
+                        cwd=root, text=True, capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertEqual(len((root / "call.pull").read_text().splitlines()), 2)
+                    self.assertEqual((root / "call").exists(), expected == 0)
+                    if expected:
+                        self.assertIn("尚未开始升级", result.stderr)
 
             # Recovery fallback: missing server container still routes via tianqiong_update_state volume.
             res_rec = subprocess.run(

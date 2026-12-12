@@ -55,6 +55,8 @@
 
 ### 管理 AI 对话文件
 
+新建对话时，左下角的 Agent 菜单依次显示 Auto、信息收集、渗透测试、内网渗透、代码审计、固件安全、漏洞复测、报告撰写。其他可用 Agent 依次列在后面。
+
 打开已有对话，点击顶部的 **会话文件**，进入报告所在目录后点击 **下载**。支持 Auto、内置和自定义 Agent；代码审计、内网和固件对话使用所属任务的共享目录，任务详情的主对话也提供同一入口。Auto 创建的独立任务文件需进入对应任务的主对话下载。
 
 点击文件或文件夹旁的 **删除**，核对路径后选择 **确认删除**。删除文件夹会同时删除其中所有文件和子文件夹，无法撤销。任务共享目录中的删除对整个任务生效，对话记录保留。
@@ -109,15 +111,28 @@ chmod +x deploy.sh
 PUBLIC_HOST=服务器IP PUBLIC_PORT=8443 ./deploy.sh up
 ```
 
-不带参数的 `./deploy.sh` 等价于 `./deploy.sh up`。脚本从当前 shell 读取配置，**不读取宿主 `.env`**；默认镜像标签为 `v0.1.4`、访问地址为 `localhost:8443`。修改端口时设置 `PUBLIC_PORT`，后续再次运行 `up` 时保留原来的 `PUBLIC_HOST`、`PUBLIC_PORT` 等参数。
+不带参数的 `./deploy.sh` 等价于 `./deploy.sh up`。脚本从当前 shell 读取配置，**不读取宿主 `.env`**；默认镜像标签为 `v0.1.5`、访问地址为 `localhost:8443`。修改端口时设置 `PUBLIC_PORT`，后续再次运行 `up` 时保留原来的 `PUBLIC_HOST`、`PUBLIC_PORT` 等参数。
 
-出现 `SkyShield v0.1.4 is ready: https://服务器IP:8443` 才表示部署完成。随后访问该地址，首次使用自签名证书；初始管理员为 `admin/admin`，首次登录后修改密码。`init`、`migrate`、`bootstrap` 是一次性初始化容器，正常状态是以 **0** 退出。仅看到 PostgreSQL 的 `ready to accept connections` 不代表整个应用已经部署完成。
+出现 `SkyShield v0.1.5 is ready: https://服务器IP:8443` 才表示部署完成。随后访问该地址，首次使用自签名证书；初始管理员为 `admin/admin`，首次登录后修改密码。`init`、`migrate`、`bootstrap` 是一次性初始化容器，正常状态是以 **0** 退出。仅看到 PostgreSQL 的 `ready to accept connections` 不代表整个应用已经部署完成。
 
-最新版脚本会通过标准输入将当前部署逻辑传入辅助镜像，因此可以复用本地缓存的 `v0.1.4` 镜像，同时应用最新的下载重试、代理隔离和错误诊断修复。请更新并使用 `deploy.sh` 入口；直接运行旧镜像内置的部署器不会获得这些脚本更新。
+最新版脚本会通过标准输入将当前部署逻辑传入辅助镜像，因此可以复用本地缓存的 `v0.1.5` 镜像，同时应用最新的下载重试、代理隔离和错误诊断修复。请更新并使用 `deploy.sh` 入口；直接运行旧镜像内置的部署器不会获得这些脚本更新。
 
 ### 初始化代理与运行网络
 
 镜像下载使用 **Docker daemon 的网络和代理设置**。`SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 配置的是初始化代理，不能代替 daemon 代理；daemon 的配置方法见 [Docker 官方说明](https://docs.docker.com/engine/daemon/proxy/)。
+
+在使用 systemd 的 Linux 主机上，可用独立脚本 [docker-proxy.sh](docker-proxy.sh) 切换本机 Docker Engine 的镜像代理。脚本需要 Python 3，修改配置时会调用 sudo。**实际切换会重启 Docker，可能中断该主机上的所有容器。** 可先用 `--dry-run` 预览。
+
+```bash
+./docker-proxy.sh status          # 查看 Docker 当前生效的代理
+./docker-proxy.sh on --dry-run    # 预览自动选择的地址
+./docker-proxy.sh on              # 使用已启动的本机代理
+./docker-proxy.sh on 7897         # 或指定本机 HTTP 代理端口
+./docker-proxy.sh off             # 切换为直连
+./docker-proxy.sh restore         # 恢复首次切换前的代理配置
+```
+
+以上命令按需选择。该开关只管理 Docker 守护进程，不会启动或关闭 Clash 等代理软件。代理选择顺序、备份和更新排障见[系统更新说明](docs/16-系统更新.md#docker-镜像代理)。
 
 `up` 的初始化代理按每个变量依次选择：`SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY`、标准 `HTTP_PROXY` / `HTTPS_PROXY`、对应小写变量。均未设置时，会尝试读取 GNOME 桌面的手动无认证代理。已配置标准环境变量或桌面代理时，可以直接执行上面的部署命令；也可显式指定本机 Clash 等 HTTP 代理（按实际端口修改）：
 
@@ -179,7 +194,7 @@ PUBLIC_HOST=服务器IP ./deploy.sh
 
 数据库、JWT、AI 加密密钥在新机器首次启动时随机生成，存入 `tianqiong_secrets` 数据卷；模型、FOFA/Hunter/Shodan 等 API Key 需在界面配置。发布镜像不包含开发机配置或业务数据。备份时应同时保存数据库、密钥和相关持久数据卷。
 
-五个应用镜像为 `solder110/skyshield-{server,frontend,bootstrap,nginx,firmware-worker}:v0.1.4`。8 个扫描引擎使用公开的 `solder110/skyshield-engine-*` 镜像，按 digest 固定并验证 GitHub OIDC 签名；闭源 Agent 仍从其上游仓库直接拉取。当前完整应用发布仅验证 Linux amd64。
+五个应用镜像为 `solder110/skyshield-{server,frontend,bootstrap,nginx,firmware-worker}:v0.1.5`。8 个扫描引擎使用公开的 `solder110/skyshield-engine-*` 镜像，按 digest 固定并验证 GitHub OIDC 签名；闭源 Agent 仍从其上游仓库直接拉取。当前完整应用发布仅验证 Linux amd64。
 
 常驻服务使用 Docker 网桥和命名数据卷，仅 Docker socket 需要宿主挂载。宿主的 VPN/DNS/PAC 不会作为镜像配置复制到新机器。需要源码部署的宿主网络适配或从源码构建时，使用 `./docker.sh`。已有本地/源码部署应先备份并手动迁移密钥与数据，不要直接覆盖。[部署与迁移说明](docs/15-Docker一键部署.md)
 
@@ -196,6 +211,8 @@ python3 scripts/test_server_image_tools.py solder110/skyshield-server:latest
 真实模型密钥通过运行时配置提供，不应提交至仓库或写入构建参数。`.local/`、`.env`、本机数据库、日志和编译产物不属于源码。
 
 ## 系统更新
+
+便携部署的 `update.sh` 以 GitHub 最新正式版为准。开头的 `skyshield-bootstrap:latest` 是更新工具，拉取成功后还需检查应用版本。若提示“本次未切换版本”，当前运行的应用镜像会保持原样。
 
 源码 Docker 和本地编译部署，在原项目目录运行 `./update.sh --mode docker` 或
 `./update.sh --mode local`。通过 `deploy.sh` 安装的便携 Docker 部署，可单独下载最新版

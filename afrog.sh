@@ -10,5 +10,5 @@ exec docker run --rm --interactive --network host \
   --mount type=volume,source=tianqiong_afrog_management,target=/var/lib/skyshield-afrog \
   --env HTTP_PROXY --env HTTPS_PROXY --env ALL_PROXY --env NO_PROXY \
   --entrypoint python3 \
-  "${SKYSHIELD_BOOTSTRAP_IMAGE:-docker.io/solder110/skyshield-bootstrap:v0.1.4}" \
+  "${SKYSHIELD_BOOTSTRAP_IMAGE:-docker.io/solder110/skyshield-bootstrap:v0.1.5}" \
   /usr/local/lib/skyshield/scripts/afrog-manager.py --state-dir /var/lib/skyshield-afrog "$@"

@@ -7,6 +7,7 @@ import datetime
 import fcntl
 import http.client
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import uuid
 
 from release_source import COMPONENTS, REPOSITORY, latest_release_tag, published_image, published_images, resolve_registry
@@ -127,10 +129,10 @@ def docker_server_major():
     return int(match.group(1)) if match else 26
 
 
-def compose(*, base_only=False):
+def compose(*, base_only=False, portable_file=None):
     if PORTABLE:
-        path = STATE / "compose.runtime.json"
-        if not path.is_file():
+        path = portable_file or STATE / "compose.runtime.json"
+        if portable_file is None and not path.is_file():
             path = ROOT / "compose.release.yaml"
         return ["docker", "compose", "--project-name", "tianqiong", "--project-directory", "/usr/local/share/skyshield", "-f", path]
     args = ["docker", "compose", "-f", ROOT / "compose.tianqiong.yaml"]
@@ -576,6 +578,45 @@ def prepare_portable_runtime(target, log, *, compose_file=None, destination=None
     command(["docker", "compose", "--project-name", "tianqiong", "-f", destination, "config", "--quiet"], log=log, timeout=30)
 
 
+def bootstrap_uses_loopback_proxy(service):
+    for key, value in service.get("environment", {}).items():
+        if key.lower() not in ("http_proxy", "https_proxy", "all_proxy") or not value:
+            continue
+        host = urllib.parse.urlsplit(value).hostname or ""
+        if host.lower().rstrip(".") == "localhost":
+            return True
+        try:
+            if ipaddress.ip_address(host).is_loopback:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def start_portable_runtime(log):
+    args = compose()
+    up = ["up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "900"]
+    spec = read_json(STATE / "compose.runtime.json")
+    bootstrap = spec["services"]["bootstrap"]
+    if not bootstrap_uses_loopback_proxy(bootstrap):
+        command(args + up, log=log, timeout=1200)
+        return
+
+    # Match deploy.sh: only the one-shot container needs the host's loopback.
+    # Resolve the private DB address after Compose has applied any DB changes.
+    bootstrap.pop("networks", None)
+    bootstrap["network_mode"] = "host"
+    if bootstrap["environment"].get("DB_HOST") == "postgres":
+        command(args + up + ["postgres"], log=log, timeout=1200)
+        network = container("postgres")["NetworkSettings"]["Networks"].get("tianqiong_default", {})
+        bootstrap["environment"]["DB_HOST"] = str(ipaddress.IPv4Address(network.get("IPAddress", "")))
+    # Never persist a transient bridge IP in the saved deployment configuration.
+    with tempfile.TemporaryDirectory(prefix="bootstrap-", dir=STATE) as stage:
+        runtime = Path(stage) / "compose.json"
+        private_json(runtime, spec)
+        command(compose(portable_file=runtime) + up, log=log, timeout=1200)
+
+
 def has_local_firmware_worker():
     try:
         server = optional_container("server")
@@ -947,7 +988,7 @@ def install(target, previous, running, network_enabled):
                     # The preserved configuration was validated while services
                     # were still running; back up the old file before replacing it.
                     (STATE / "compose.next.json").replace(STATE / "compose.runtime.json")
-                    command(compose() + ["up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "900"], log=log, timeout=1200)
+                    start_portable_runtime(log)
                 else:
                     private_json(STATE / "compose.release.json", image_overlay(target["images"], network_enabled=network_enabled))
                     env["SKYSHIELD_IMAGE_TAG"] = "sha-" + target["revision"][:12]
@@ -992,7 +1033,9 @@ def upgrade(confirmed):
             raise RuntimeError("当前源码或部署版本与发布版本分叉，或已领先发布版本，无法快进升级。")
         if running == revision:
             retire_previous_updaters()
-            print(f"当前已安装最新正式版本 SkyShield {target['tag']}。")
+            print(f"已是最新正式版 SkyShield {target['tag']}（{revision[:12]}），本次未切换版本。")
+            if MODE == "docker":
+                print("应用镜像跟随 GitHub 正式版，单独更新 Docker Hub 的 latest 标签不会触发升级。")
             return
         if clean_checkout() != previous:
             raise RuntimeError("检查期间源码发生变更，请重新运行升级。")

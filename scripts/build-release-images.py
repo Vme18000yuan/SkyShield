@@ -7,10 +7,10 @@ incremental FROM patches onto prior release images, which previously added
 
 Examples:
   # Local clean build and inspect image sizes
-  python3 scripts/build-release-images.py --tag v0.1.4 --load
+  python3 scripts/build-release-images.py --tag v0.1.5 --load
 
   # Push zstd-compressed release images to Docker Hub or a mirror registry
-  python3 scripts/build-release-images.py --registry docker.io/solder110 --tag v0.1.4 --push --compression zstd
+  python3 scripts/build-release-images.py --registry docker.io/solder110 --tag v0.1.5 --push --compression zstd
 """
 
 import argparse

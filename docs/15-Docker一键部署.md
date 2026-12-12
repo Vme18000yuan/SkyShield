@@ -4,7 +4,7 @@
 
 部署环境为 **Ubuntu amd64**，建议配置 **4 核 CPU、16 GB 内存、250 GB 存储**。磁盘用于容器镜像、数据库、固件样本、证据和备份；应根据并发任务与数据保留量扩容。
 
-## v0.1.4 便携镜像部署（全新机器，跨 Linux 发行版）
+## v0.1.5 便携镜像部署（全新机器，跨 Linux 发行版）
 
 支持 **Ubuntu、Debian、Kali、CentOS、RHEL、Rocky、AlmaLinux、Fedora** 等主流 `linux/amd64` 发行版，只需安装 **Docker Engine 24+**（启用固件安全工作台需要 **Docker Engine 26+**），无需安装 Compose 插件、Python、OpenSSL 或宿主扫描工具。脚本会自动处理：
 
@@ -34,7 +34,7 @@ SKYSHIELD_HTTPS_PROXY=http://代理服务器IP:端口 \
 
 持久数据使用 Docker 命名卷；`tianqiong_secrets` 保存首次启动生成的数据库/JWT/AI 密钥，`tianqiong_firmware_data` 保存固件、产物和按需同步的离线 CVE 库，`lunafox_data` 保存字典及 AI 文件。备份必须包含数据库和这些卷。重启不重新生成密钥。API Key 仅通过运行时界面配置。
 
-`deploy.sh` 从 shell 环境读取 `PUBLIC_HOST`、`PUBLIC_PORT`、`OAST_PUBLIC_URL`、`SKYSHIELD_IMAGE_TAG`、`SKYSHIELD_IMAGE_REGISTRY`、`SKYSHIELD_PULL_CONCURRENCY`、`SKYSHIELD_PREPULL_FIRMWARE`，不读取宿主 `.env`。默认标签为 v0.1.4。部署命令会拉取核心应用镜像，初始化时下载并校验八个扫描引擎的元数据（带 `[i/8]` 进度日志），扫描时按需拉取引擎运行镜像。v0.1.4 已移除 BloodHound CE 集成；从 v0.1.3 及更早版本升级后，请按[移除说明](18-内网工作台设计与实现.md#bloodhound-ce-功能移除)停用旧服务。
+`deploy.sh` 从 shell 环境读取 `PUBLIC_HOST`、`PUBLIC_PORT`、`OAST_PUBLIC_URL`、`SKYSHIELD_IMAGE_TAG`、`SKYSHIELD_IMAGE_REGISTRY`、`SKYSHIELD_PULL_CONCURRENCY`、`SKYSHIELD_PREPULL_FIRMWARE`，不读取宿主 `.env`。默认标签为 v0.1.5。部署命令会拉取核心应用镜像，初始化时下载并校验八个扫描引擎的元数据（带 `[i/8]` 进度日志），扫描时按需拉取引擎运行镜像。v0.1.4 已移除 BloodHound CE 集成；从 v0.1.3 及更早版本升级后，请按[移除说明](18-内网工作台设计与实现.md#bloodhound-ce-功能移除)停用旧服务。
 
 默认端口是 8443。例如 `PUBLIC_HOST=服务器IP PUBLIC_PORT=3443 sh deploy.sh`，对应访问地址为 `https://服务器IP:3443`。已有便携实例请使用最新版 `update.sh --mode docker` 升级，它会保留现有端口、访问地址、`TIANQIONG_AI_SANDBOX_FALLBACK` 与 `ENGINE_INSTALL_REGISTRY`。新版便携更新器单独保存 Bootstrap 的初始化代理；旧版保存在 Server 上的部署代理只用于初始化，不再传给常驻服务。通过 `update.sh` 升级后，后续再执行 `./deploy.sh up` / `restart` / `status` / `pull-firmware` / `sync-firmware-db` 会自动识别 `tianqiong_update_state` 卷中的 `compose.runtime.json` 并沿用已升级版本，不会静默回退到旧版。
 

@@ -81,7 +81,7 @@ resolve_deployment_proxy() {
 
 if [ "${SKYSHIELD_RELEASE_RUNTIME:-0}" != 1 ]; then
   registry="${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}"
-  tag="${SKYSHIELD_IMAGE_TAG:-v0.1.4}"
+  tag="${SKYSHIELD_IMAGE_TAG:-v0.1.5}"
   image="${SKYSHIELD_BOOTSTRAP_IMAGE:-${registry}/skyshield-bootstrap:${tag}}"
   docker_sock="${SKYSHIELD_DOCKER_SOCK:-/var/run/docker.sock}"
   distro=$(detect_distro_family)
@@ -280,7 +280,7 @@ read_installed_version() {
       return
     fi
   fi
-  printf '%s' "${SKYSHIELD_IMAGE_TAG:-v0.1.4}"
+  printf '%s' "${SKYSHIELD_IMAGE_TAG:-v0.1.5}"
 }
 
 read_runtime_endpoint() {
@@ -1071,7 +1071,7 @@ case "$action" in
     validate_pull_settings
     check_docker_platform 1
     fw_image=$(compose --profile tools config --images firmware-worker 2>/dev/null | head -n 1 || true)
-    [ -n "$fw_image" ] || fw_image="${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.4}"
+    [ -n "$fw_image" ] || fw_image="${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.5}"
     if ! docker image inspect "$fw_image" </dev/null >/dev/null 2>&1; then
       printf 'Firmware worker image not found locally; pulling first...\n' >&2
       pull_with_retry 'firmware worker image' --profile tools pull firmware-worker

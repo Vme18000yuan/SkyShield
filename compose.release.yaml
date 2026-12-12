@@ -1,4 +1,4 @@
-# SkyShield v0.1.4 portable deployment. All resources are supplied by images.
+# SkyShield v0.1.5 portable deployment. All resources are supplied by images.
 name: tianqiong
 x-runtime:
   restart: unless-stopped
@@ -35,7 +35,7 @@ x-server-env: &id002
   OAST_DNS_LISTEN: ${OAST_DNS_LISTEN:-}
   OAST_DNS_ZONE: ${OAST_DNS_ZONE:-}
   OAST_DNS_ANSWER_IP: ${OAST_DNS_ANSWER_IP:-}
-  RELEASE_VERSION: 0.1.4
+  RELEASE_VERSION: 0.1.5
   AGENT_VERSION: 0.0.1-alpha.229
   AGENT_IMAGE_REF: docker.io/yyhuni/lunafox-agent@sha256:a0dbaecc2b8b17342b1691f868851d47455198bdac188385d718e29770942562
   LUNAFOX_SHARED_DATA_VOLUME_BIND: lunafox_data:/opt/lunafox:rw
@@ -55,7 +55,7 @@ x-server-env: &id002
   TIANQIONG_AI_SANDBOX_FALLBACK: ${SKYSHIELD_AI_SANDBOX_FALLBACK:-}
   SKYSHIELD_FIRMWARE_DATA_DIR: /opt/skyshield/firmware
   SKYSHIELD_FIRMWARE_DATA_VOLUME: tianqiong_firmware_data
-  SKYSHIELD_FIRMWARE_WORKER_IMAGE: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+  SKYSHIELD_FIRMWARE_WORKER_IMAGE: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
 services:
   postgres:
     restart: unless-stopped
@@ -114,7 +114,7 @@ services:
       init:
         condition: service_completed_successfully
   migrate:
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     entrypoint:
     - /usr/local/bin/server
     command:
@@ -127,7 +127,7 @@ services:
     volumes:
     - secrets:/run/secrets:ro
   volume-preflight:
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     environment: *direct-env
     entrypoint:
     - /usr/local/bin/tianqiong-volume-preflight
@@ -136,7 +136,7 @@ services:
     volumes:
     - /var/run/docker.sock:/var/run/docker.sock:ro
   bootstrap:
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     environment:
       SKYSHIELD_DEPLOYMENT_MODE: docker
       SKYSHIELD_UPDATE_MAINTENANCE_FILE: /run/skyshield-updater/maintenance
@@ -155,7 +155,7 @@ services:
       OAST_DNS_LISTEN: ${OAST_DNS_LISTEN:-}
       OAST_DNS_ZONE: ${OAST_DNS_ZONE:-}
       OAST_DNS_ANSWER_IP: ${OAST_DNS_ANSWER_IP:-}
-      RELEASE_VERSION: 0.1.4
+      RELEASE_VERSION: 0.1.5
       AGENT_VERSION: 0.0.1-alpha.229
       AGENT_IMAGE_REF: docker.io/yyhuni/lunafox-agent@sha256:a0dbaecc2b8b17342b1691f868851d47455198bdac188385d718e29770942562
       LUNAFOX_SHARED_DATA_VOLUME_BIND: lunafox_data:/opt/lunafox:rw
@@ -197,7 +197,7 @@ services:
   server:
     restart: unless-stopped
     logging: *id001
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-server:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-server:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     environment: *id002
     security_opt:
     - label=disable
@@ -231,7 +231,7 @@ services:
   frontend:
     restart: unless-stopped
     logging: *id001
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-frontend:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-frontend:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     environment:
       <<: *direct-env
       API_HOST: server
@@ -248,7 +248,7 @@ services:
       timeout: 5s
       retries: 30
   cert-init:
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     entrypoint:
     - /usr/local/bin/lunafox-cert-init
     environment:
@@ -260,7 +260,7 @@ services:
     restart: unless-stopped
     logging: *id001
     environment: *direct-env
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-nginx:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-nginx:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     ports:
     - 0.0.0.0:${PUBLIC_PORT:-8443}:443
     volumes:
@@ -304,7 +304,7 @@ services:
       server:
         condition: service_healthy
   init:
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     environment: *direct-env
     entrypoint:
     - /usr/local/bin/skyshield-release-init
@@ -312,7 +312,7 @@ services:
     - secrets:/run/skyshield-secrets
     - configuration:/opt/skyshield/config
   firmware-worker:
-    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.5}
     environment: *direct-env
     profiles:
     - tools
