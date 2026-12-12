@@ -49,6 +49,36 @@ detect_landlock_fallback() {
   printf ''
 }
 
+desktop_proxy_url() {
+  proxy_host=$(gsettings get "org.gnome.system.proxy.$1" host 2>/dev/null | tr -d "'" || true)
+  proxy_port=$(gsettings get "org.gnome.system.proxy.$1" port 2>/dev/null || true)
+  case "$proxy_host" in ''|*[!A-Za-z0-9.:-]*) return ;; esac
+  case "$proxy_port" in ''|*[!0-9]*) return ;; esac
+  if ! [ "$proxy_port" -ge 1 ] 2>/dev/null || ! [ "$proxy_port" -le 65535 ] 2>/dev/null; then return; fi
+  case "$proxy_host" in *:*) proxy_host="[$proxy_host]" ;; esac
+  printf 'http://%s:%s' "$proxy_host" "$proxy_port"
+}
+
+resolve_deployment_proxy() {
+  deployment_http_proxy=${SKYSHIELD_HTTP_PROXY-${HTTP_PROXY-${http_proxy-}}}
+  deployment_https_proxy=${SKYSHIELD_HTTPS_PROXY-${HTTPS_PROXY-${https_proxy-}}}
+  deployment_proxy_configured=0
+  proxy_autodetect=0
+  case "${1:-up}" in up|--with-firmware|config) proxy_autodetect=1 ;; esac
+  if [ -n "${SKYSHIELD_HTTP_PROXY+x}${SKYSHIELD_HTTPS_PROXY+x}${HTTP_PROXY+x}${HTTPS_PROXY+x}${http_proxy+x}${https_proxy+x}" ]; then
+    deployment_proxy_configured=1
+  elif [ "$proxy_autodetect" = 1 ] && [ "${SKYSHIELD_AUTO_PROXY:-1}" != 0 ] && command -v gsettings >/dev/null 2>&1 &&
+       [ "$(gsettings get org.gnome.system.proxy mode 2>/dev/null || true)" = "'manual'" ] &&
+       [ "$(gsettings get org.gnome.system.proxy.http use-authentication 2>/dev/null || true)" = false ]; then
+    deployment_http_proxy=$(desktop_proxy_url http)
+    deployment_https_proxy=$(desktop_proxy_url https)
+    if [ -n "$deployment_http_proxy$deployment_https_proxy" ]; then
+      deployment_proxy_configured=1
+      printf 'Notice: Using the desktop proxy for deployment initialization.\n' >&2
+    fi
+  fi
+}
+
 if [ "${SKYSHIELD_RELEASE_RUNTIME:-0}" != 1 ]; then
   registry="${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}"
   tag="${SKYSHIELD_IMAGE_TAG:-v0.1.4}"
@@ -108,6 +138,7 @@ if [ "${SKYSHIELD_RELEASE_RUNTIME:-0}" != 1 ]; then
   fi
 
   if [ "$#" -eq 0 ]; then set -- up; fi
+  resolve_deployment_proxy "$1"
   has_update_state=0
   if docker volume inspect tianqiong_update_state >/dev/null 2>&1; then
     has_update_state=1
@@ -192,8 +223,9 @@ if [ "${SKYSHIELD_RELEASE_RUNTIME:-0}" != 1 ]; then
     --env SKYSHIELD_RELEASE_RUNTIME=1 \
     --env PUBLIC_HOST="${PUBLIC_HOST:-localhost}" \
     --env PUBLIC_PORT="${PUBLIC_PORT:-8443}" \
-    --env SKYSHIELD_HTTP_PROXY="${SKYSHIELD_HTTP_PROXY:-}" \
-    --env SKYSHIELD_HTTPS_PROXY="${SKYSHIELD_HTTPS_PROXY:-}" \
+    --env SKYSHIELD_HTTP_PROXY="$deployment_http_proxy" \
+    --env SKYSHIELD_HTTPS_PROXY="$deployment_https_proxy" \
+    --env SKYSHIELD_PROXY_CONFIGURED="$deployment_proxy_configured" \
     --env OAST_PUBLIC_URL="${OAST_PUBLIC_URL:-}" \
     --env SKYSHIELD_IMAGE_REGISTRY="$registry" \
     --env SKYSHIELD_IMAGE_TAG="$tag" \
@@ -212,6 +244,8 @@ if [ "${SKYSHIELD_RELEASE_RUNTIME:-0}" != 1 ]; then
 fi
 
 compose_file=/usr/local/share/skyshield/compose.release.yaml
+runtime_proxy_overlay=
+bootstrap_network_file=
 update_state_dir="${SKYSHIELD_UPDATE_STATE_DIR:-/var/lib/skyshield-update}"
 updater_runtime_compose="$update_state_dir/source/.local/updater/compose.runtime.json"
 updater_installed_json="$update_state_dir/source/.local/updater/installed.json"
@@ -261,7 +295,116 @@ read_runtime_endpoint() {
 }
 
 compose() {
+  if [ -n "$runtime_proxy_overlay" ]; then
+    set -- -f "$runtime_proxy_overlay" "$@"
+  fi
   docker compose --project-name tianqiong -f "$compose_file" "$@" </dev/null
+}
+
+prepare_runtime_proxy_policy() {
+  # The launcher also fixes Compose files shipped in cached bootstrap images
+  # and saved by older updaters. Only bootstrap needs the deployment proxy.
+  runtime_services=$(compose --profile '*' config --services)
+  [ -n "$runtime_services" ] || { echo 'Could not resolve deployment services.' >&2; return 1; }
+  umask 077
+  runtime_proxy_overlay=$(mktemp /tmp/skyshield-runtime-direct.XXXXXX)
+  {
+    printf 'services:\n'
+    for runtime_service in $runtime_services; do
+      [ "$runtime_service" = bootstrap ] && continue
+      printf '  "%s":\n    environment:\n' "$runtime_service"
+      for proxy_key in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
+        printf '      %s: ""\n' "$proxy_key"
+      done
+    done
+    if [ "${SKYSHIELD_PROXY_CONFIGURED:-0}" = 1 ]; then
+      # Compose interpolates values, so proxy credentials are never shell code.
+      cat <<'SKYSHIELD_INIT_PROXY_YAML'
+  bootstrap:
+    environment:
+      HTTP_PROXY: ${SKYSHIELD_HTTP_PROXY:-}
+      HTTPS_PROXY: ${SKYSHIELD_HTTPS_PROXY:-${SKYSHIELD_HTTP_PROXY:-}}
+SKYSHIELD_INIT_PROXY_YAML
+    fi
+  } > "$runtime_proxy_overlay"
+}
+
+prepare_bootstrap_network() {
+  bootstrap_network_file=$(mktemp /tmp/skyshield-bootstrap-network.XXXXXX) || return
+  compose --profile '*' config --format json > "$bootstrap_network_file" || return
+  bootstrap_local_proxy=$(python3 - "$bootstrap_network_file" <<'SKYSHIELD_PROXY_NETWORK_PY'
+import ipaddress, json, sys, urllib.parse
+env = json.load(open(sys.argv[1]))['services']['bootstrap'].get('environment', {})
+local = False
+for key in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'):
+    value = env.get(key) or ''
+    if not value:
+        continue
+    try:
+        host = urllib.parse.urlsplit(value).hostname or ''
+    except ValueError:
+        raise SystemExit('Invalid initialization proxy URL.')
+    if host.lower().rstrip('.') == 'localhost':
+        local = True
+    try:
+        local |= ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        pass
+print('1' if local else '0')
+SKYSHIELD_PROXY_NETWORK_PY
+  ) || return
+  [ "$bootstrap_local_proxy" = 1 ] || return 0
+
+  printf 'Initializing through the host-local proxy; only the one-shot bootstrap uses host networking.\n' >&2
+  bootstrap_db_host=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["services"]["bootstrap"].get("environment",{}).get("DB_HOST", ""))' "$bootstrap_network_file") || return
+  bootstrap_db_ip=
+  if [ "$bootstrap_db_host" = postgres ]; then
+    # Host networking cannot resolve Compose service names. Start the private
+    # database first, then use its current bridge address without publishing it.
+    compose up -d --no-build --wait --wait-timeout 900 postgres || return
+    bootstrap_db_id=$(compose ps --quiet postgres) || return
+    [ -n "$bootstrap_db_id" ] || { echo 'Could not find the initialized PostgreSQL container.' >&2; return 1; }
+    bootstrap_db_ip=$(docker inspect --format '{{with index .NetworkSettings.Networks "tianqiong_default"}}{{.IPAddress}}{{end}}' "$bootstrap_db_id") || return
+    [ -n "$bootstrap_db_ip" ] || { echo 'PostgreSQL has no address on the deployment network.' >&2; return 1; }
+  fi
+  # Keep interpolation expressions intact when the temporary Compose file is
+  # read again, including literal dollar signs in commands or proxy passwords.
+  compose --profile '*' config --format json --no-interpolate > "$bootstrap_network_file" || return
+  python3 - "$bootstrap_network_file" "$bootstrap_db_ip" <<'SKYSHIELD_BOOTSTRAP_HOST_PY' || return
+import ipaddress, json, sys
+path, database_ip = sys.argv[1:]
+with open(path) as source:
+    spec = json.load(source)
+service = spec['services']['bootstrap']
+service.pop('networks', None)
+service['network_mode'] = 'host'
+if database_ip:
+    ipaddress.ip_address(database_ip)
+    environment = service.get('environment') or {}
+    if isinstance(environment, list):
+        environment = {item.partition('=')[0]: item.partition('=')[2] if '=' in item else None
+                       for item in environment}
+    environment['DB_HOST'] = database_ip
+    service['environment'] = environment
+with open(path, 'w') as output:
+    json.dump(spec, output)
+SKYSHIELD_BOOTSTRAP_HOST_PY
+  compose_file="$bootstrap_network_file"
+}
+
+report_startup_failure() {
+  printf '\nService startup failed (exit %s). Container status:\n' "$1" >&2
+  compose ps --all >&2 || true
+  printf '\nRecent service logs (last 80 lines per service):\n' >&2
+  compose logs --no-color --tail 80 >&2 || true
+  printf '\nInspect initialization with: ./deploy.sh logs bootstrap\n' >&2
+  printf 'For other services, use: ./deploy.sh logs SERVICE\n' >&2
+  printf '\nHints (not additional errors; see service logs above):\n' >&2
+  printf 'If bootstrap cannot fetch Engine Packages or Sigstore trust metadata, check its DNS and outbound HTTPS connection.\n' >&2
+  printf 'SKYSHIELD_HTTP_PROXY / SKYSHIELD_HTTPS_PROXY apply only to initialization; resident services run without deployment proxy variables.\n' >&2
+  printf 'Localhost initialization proxies use host networking for bootstrap; Docker daemon proxy settings remain separate.\n' >&2
+  printf '\nLatest bootstrap log:\n' >&2
+  compose logs --no-color --tail 1 bootstrap >&2 || true
 }
 
 pull_pid=
@@ -286,7 +429,12 @@ cleanup_pull() {
     pull_dir=
   fi
 }
-trap cleanup_pull 0
+cleanup_deployment() {
+  cleanup_pull
+  if [ -n "$runtime_proxy_overlay" ]; then rm -f "$runtime_proxy_overlay"; fi
+  if [ -n "$bootstrap_network_file" ]; then rm -f "$bootstrap_network_file"; fi
+}
+trap cleanup_deployment 0
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -305,6 +453,8 @@ pull_summary() {
 pull_with_compose_fallback() {
   pull_label=$1
   shift
+  if [ -n "$runtime_proxy_overlay" ]; then set -- -f "$runtime_proxy_overlay" "$@"; fi
+  set -- -f "$compose_file" "$@"
   pull_attempt=1
   while [ "$pull_attempt" -le "$pull_attempts" ]; do
     printf 'Pulling %s (attempt %s/%s; idle timeout %ss).\n' \
@@ -318,7 +468,7 @@ pull_with_compose_fallback() {
       tee "$pull_dir/progress" < "$pull_dir/output" >/dev/null &
     fi
     tee_pid=$!
-    setsid docker compose --ansi never --progress plain --project-name tianqiong -f "$compose_file" \
+    setsid docker compose --ansi never --progress plain --project-name tianqiong \
       "$@" </dev/null > "$pull_dir/output" 2>&1 &
     pull_pid=$!
 
@@ -405,24 +555,13 @@ pull_with_socket_api() {
 
   # Deduplicate while preserving order.
   printf '%s\n' "$images_list" | awk 'NF && !seen[$0]++' > "$images_file"
-  if [ -f /usr/local/lib/skyshield/scripts/deploy-pull.py ]; then
-    python3 /usr/local/lib/skyshield/scripts/deploy-pull.py \
-      --socket "${SKYSHIELD_DOCKER_SOCK_INTERNAL:-/var/run/docker.sock}" \
-      --images-file "$images_file" \
-      --label "$pull_label" \
-      --progress "$pull_progress" \
-      --width "$pull_width" \
-      --concurrency "$pull_concurrency" \
-      --attempts "$pull_attempts" \
-      --idle-timeout "$pull_idle_timeout" \
-      --log-file "$pull_log"
-    status=$?
-  else
-    python3 - \
-      "${SKYSHIELD_DOCKER_SOCK_INTERNAL:-/var/run/docker.sock}" \
-      "$images_file" \
-      "$pull_label" "$pull_progress" "$pull_width" \
-      "$pull_concurrency" "$pull_attempts" "$pull_idle_timeout" "$pull_log" <<'SKYSHIELD_INLINE_PULL_PY'
+  # The launcher travels over stdin. Use its puller even when a cached bootstrap
+  # image contains an older copy that cannot resume a quiet progress stream.
+  python3 - \
+    "${SKYSHIELD_DOCKER_SOCK_INTERNAL:-/var/run/docker.sock}" \
+    "$images_file" \
+    "$pull_label" "$pull_progress" "$pull_width" \
+    "$pull_concurrency" "$pull_attempts" "$pull_idle_timeout" "$pull_log" <<'SKYSHIELD_INLINE_PULL_PY'
 import base64, collections, concurrent.futures, http.client, json, os, signal, socket, sys, threading, time, urllib.parse
 
 sock_path, images_file, label, mode, width, concurrency, attempts, idle_timeout, log_path = (
@@ -439,12 +578,32 @@ def on_sig(_signum, _frame):
 signal.signal(signal.SIGINT, on_sig)
 signal.signal(signal.SIGTERM, on_sig)
 
+class PullSocket(socket.socket):
+    """Keep short polls below socket.makefile(), which cannot recover from a timeout."""
+
+    def __init__(self, poll_timeout):
+        super().__init__(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.poll_timeout = poll_timeout
+
+    def recv_into(self, *args, **kwargs):
+        while True:
+            self.settimeout(self.poll_timeout())
+            try:
+                return super().recv_into(*args, **kwargs)
+            except TimeoutError:
+                continue
+
+
 class UnixConn(http.client.HTTPConnection):
-    def __init__(self, path, timeout=30.0):
+    def __init__(self, path, timeout=30.0, *, poll_timeout=None):
         super().__init__("localhost", timeout=timeout)
         self._path = path
+        self._poll_timeout = poll_timeout
     def connect(self):
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if self._poll_timeout is None:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        else:
+            s = PullSocket(self._poll_timeout)
         s.settimeout(self.timeout)
         s.connect(self._path)
         self.sock = s
@@ -485,7 +644,10 @@ def load_auth(ref):
         return None
     first = ref.split("/", 1)[0] if "/" in ref else ""
     host = first if ("." in first or ":" in first or first == "localhost") else "https://index.docker.io/v1/"
-    for key in (host, f"https://{host}", f"https://{host}/v1/", "https://index.docker.io/v1/"):
+    candidates = [host, f"https://{host}", f"https://{host}/v1/"]
+    if host in ("docker.io", "registry-1.docker.io", "index.docker.io"):
+        candidates.append("https://index.docker.io/v1/")
+    for key in candidates:
         entry = auths.get(key)
         if isinstance(entry, dict) and entry.get("auth"):
             try:
@@ -624,32 +786,32 @@ def pull_one(ref):
         log_line(f"PULL {ref} attempt={attempt}/{attempts}")
         if mode == "plain":
             emit_permanent(f"  [..] [{st['idx']}/{len(images)}] Pulling {st['name']} (attempt {attempt}/{attempts})")
-        conn = UnixConn(sock_path, timeout=1.0)
         last_activity = time.monotonic()
         last_plain = last_activity
         last_sig = (0, 0, ())
+        waiting_for = "registry response"
+
+        def poll_timeout():
+            if stop_event.is_set():
+                raise InterruptedError("pull cancelled")
+            if not idle_timeout:
+                return 1.0
+            remaining = idle_timeout - (time.monotonic() - last_activity)
+            if remaining <= 0:
+                raise TimeoutError(f"no {waiting_for} for {idle_timeout}s")
+            return min(1.0, remaining)
+
+        conn = UnixConn(sock_path, timeout=1.0, poll_timeout=poll_timeout)
         try:
             conn.request("POST", f"/images/create?{query}", headers=headers)
-            resp = None
-            while resp is None:
-                if stop_event.is_set():
-                    return False
-                try:
-                    resp = conn.getresponse()
-                except TimeoutError:
-                    if idle_timeout > 0 and time.monotonic() - last_activity >= idle_timeout:
-                        raise TimeoutError(f"no registry response for {idle_timeout}s")
+            resp = conn.getresponse()
             if resp.status >= 400:
                 body = resp.read(2048).decode("utf-8", "replace").strip()
                 raise RuntimeError(f"HTTP {resp.status}: {body}")
+            waiting_for = "download progress"
+            last_activity = time.monotonic()
             while not stop_event.is_set():
-                try:
-                    raw_line = resp.readline()
-                except TimeoutError:
-                    now = time.monotonic()
-                    if idle_timeout > 0 and now - last_activity >= idle_timeout:
-                        raise TimeoutError(f"no download progress for {idle_timeout}s")
-                    continue
+                raw_line = resp.readline()
                 if not raw_line:
                     break
                 raw_line = raw_line.strip()
@@ -745,8 +907,7 @@ finally:
 
 sys.exit(0 if ok else 1)
 SKYSHIELD_INLINE_PULL_PY
-    status=$?
-  fi
+  status=$?
   rm -f "$images_file"
   printf 'Pull log: %s\n' "$pull_log" >&2
   pull_dir=
@@ -857,6 +1018,7 @@ case "$action" in
     validate_pull_settings
     check_docker_platform "$with_firmware"
     check_volumes
+    prepare_runtime_proxy_policy
     if [ "$managed_by_updater" = 1 ]; then
       printf 'Notice: Detected updater-managed deployment (compose.runtime.json); preserving upgraded version (use ./update.sh to upgrade further).\n' >&2
     fi
@@ -871,7 +1033,20 @@ case "$action" in
       exit 0
     fi
     printf '[3/3] Starting services and verifying scan engine inventory (this may take 1-3 minutes on first run)...\n' >&2
-    compose up -d --no-build --wait --wait-timeout 900
+    if prepare_bootstrap_network; then
+      :
+    else
+      startup_status=$?
+      report_startup_failure "$startup_status"
+      exit "$startup_status"
+    fi
+    if compose up -d --no-build --wait --wait-timeout 900; then
+      :
+    else
+      startup_status=$?
+      report_startup_failure "$startup_status"
+      exit "$startup_status"
+    fi
     display_ver=$(read_installed_version)
     display_ep=$(read_runtime_endpoint)
     printf '\nSkyShield %s is ready: https://%s\n' "$display_ver" "$display_ep"
@@ -921,7 +1096,7 @@ case "$action" in
   stop) compose stop ;;
   start) compose start --wait ;;
   restart) compose restart ;;
-  config) compose config "$@" ;;
+  config) prepare_runtime_proxy_policy; compose config "$@" ;;
   *)
     echo 'Usage: deploy.sh [up [--with-firmware]|pull [--with-firmware]|pull-firmware|sync-firmware-db|status|logs [service]|pull-logs|stop|start|restart]' >&2
     exit 2

@@ -7,7 +7,17 @@ x-runtime:
     options:
       max-size: 10m
       max-file: '3'
+x-direct-env: &direct-env
+  HTTP_PROXY: ''
+  HTTPS_PROXY: ''
+  ALL_PROXY: ''
+  NO_PROXY: ''
+  http_proxy: ''
+  https_proxy: ''
+  all_proxy: ''
+  no_proxy: ''
 x-server-env: &id002
+  <<: *direct-env
   SKYSHIELD_DEPLOYMENT_MODE: docker
   SKYSHIELD_UPDATE_MAINTENANCE_FILE: /run/skyshield-updater/maintenance
   DB_HOST: postgres
@@ -46,15 +56,13 @@ x-server-env: &id002
   SKYSHIELD_FIRMWARE_DATA_DIR: /opt/skyshield/firmware
   SKYSHIELD_FIRMWARE_DATA_VOLUME: tianqiong_firmware_data
   SKYSHIELD_FIRMWARE_WORKER_IMAGE: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
-  HTTP_PROXY: ${SKYSHIELD_HTTP_PROXY:-}
-  HTTPS_PROXY: ${SKYSHIELD_HTTPS_PROXY:-${SKYSHIELD_HTTP_PROXY:-}}
-  NO_PROXY: localhost,127.0.0.1,::1,postgres,redis,loki,server,frontend,agent
 services:
   postgres:
     restart: unless-stopped
     logging: *id001
     image: docker.io/library/postgres@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675
     environment:
+      <<: *direct-env
       POSTGRES_DB: tianqiong
       POSTGRES_USER: tianqiong
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
@@ -74,6 +82,7 @@ services:
   redis:
     restart: unless-stopped
     logging: *id001
+    environment: *direct-env
     image: docker.io/library/redis@sha256:2afba59292f25f5d1af200496db41bea2c6c816b059f57ae74703a50a03a27d0
     healthcheck:
       test:
@@ -86,6 +95,7 @@ services:
   loki:
     restart: unless-stopped
     logging: *id001
+    environment: *direct-env
     image: docker.io/grafana/loki@sha256:3c8fd3570dd9219951a60d3f919c7f31923d10baee578b77bc26c4a0b32d092d
     command: -config.file=/etc/loki/loki-config.yaml
     volumes:
@@ -118,6 +128,7 @@ services:
     - secrets:/run/secrets:ro
   volume-preflight:
     image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    environment: *direct-env
     entrypoint:
     - /usr/local/bin/tianqiong-volume-preflight
     security_opt:
@@ -222,6 +233,7 @@ services:
     logging: *id001
     image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-frontend:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     environment:
+      <<: *direct-env
       API_HOST: server
     depends_on:
       server:
@@ -240,12 +252,14 @@ services:
     entrypoint:
     - /usr/local/bin/lunafox-cert-init
     environment:
+      <<: *direct-env
       PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
     volumes:
     - ssl:/etc/nginx/ssl
   nginx:
     restart: unless-stopped
     logging: *id001
+    environment: *direct-env
     image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-nginx:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
     ports:
     - 0.0.0.0:${PUBLIC_PORT:-8443}:443
@@ -268,6 +282,7 @@ services:
     security_opt:
     - label=disable
     environment:
+      <<: *direct-env
       AGENT_CONTROL_URL: http://server:9090
       AGENT_BOOTSTRAP_CREDENTIALS_PATH: /var/lib/lunafox-agent/bootstrap.json
       AGENT_VERSION: 0.0.1-alpha.229
@@ -290,6 +305,7 @@ services:
         condition: service_healthy
   init:
     image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-bootstrap:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    environment: *direct-env
     entrypoint:
     - /usr/local/bin/skyshield-release-init
     volumes:
@@ -297,6 +313,7 @@ services:
     - configuration:/opt/skyshield/config
   firmware-worker:
     image: ${SKYSHIELD_IMAGE_REGISTRY:-docker.io/solder110}/skyshield-firmware-worker:${SKYSHIELD_IMAGE_TAG:-v0.1.4}
+    environment: *direct-env
     profiles:
     - tools
     network_mode: none

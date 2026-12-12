@@ -12,13 +12,31 @@
 - **跨内核 Landlock 兼容**：支持 Linux 5.13+（Ubuntu 22.04 ABI 1 / Debian 12 ABI 2 / Kali & Ubuntu 24.04 ABI 3+）动态协商；对于 CentOS / Rocky / Alma 8/9 等内核未开启 Landlock 的环境，脚本会自动探测并开启 AI 工具沙箱兼容模式（`SKYSHIELD_AI_SANDBOX_FALLBACK=compat`）。
 - **首次部署交互式确认固件 Worker 镜像**：在交互终端首次运行 `./deploy.sh` 且本机未缓存固件镜像时，会询问 `是否同时预下载固件安全分析镜像？[y/N]`（默认 `N` 跳过以提速首次部署；输入 `y` 则本次一并下载；非交互/自动化场景默认跳过，可通过 `--with-firmware` 或 `SKYSHIELD_PREPULL_FIRMWARE=1` 显式开启）。跳过后随时可执行 `./deploy.sh pull-firmware` 和 `./deploy.sh sync-firmware-db` 按需启用。
 
-镜像内的部署器使用 `compose.release.yaml`；运行命令见 [README](../README.md#docker-一键部署)。需要可访问 Docker Hub（或通过 `SKYSHIELD_IMAGE_REGISTRY` / `ENGINE_INSTALL_REGISTRY` 指定镜像仓库前缀）和 Sigstore 信任服务。受限网络可为 Docker daemon 配置镜像代理，并通过 `SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 指定容器可达的应用代理地址；不要使用指向宿主回环的 127.0.0.1。代理凭据仅在部署时传入，不写入镜像。默认 HTTPS 8443，反连监听 8899；初始管理员 admin/admin，首次登录后修改。
+镜像内的部署器使用 `compose.release.yaml`；运行命令见 [README](../README.md#docker-一键部署)。需要可访问 Docker Hub（或通过 `SKYSHIELD_IMAGE_REGISTRY` / `ENGINE_INSTALL_REGISTRY` 指定镜像仓库前缀）和 Sigstore 信任服务。受限网络可为 Docker daemon 配置镜像代理，并通过 `SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY` 指定初始化代理。代理凭据仅在部署时传入，不写入镜像。默认 HTTPS 8443，反连监听 8899；初始管理员 admin/admin，首次登录后修改。
+
+初始化代理按每个变量依次选择 `SKYSHIELD_HTTP_PROXY` / `SKYSHIELD_HTTPS_PROXY`、标准 `HTTP_PROXY` / `HTTPS_PROXY` 和小写变量。均未设置时，`up` 会尝试读取 GNOME 桌面的手动、无认证代理配置，便于复用 Clash 等桌面代理；`SKYSHIELD_AUTO_PROXY=0` 可关闭桌面代理发现，显式设置空代理变量也会阻止自动发现。脚本不会修改桌面代理或 Docker daemon 设置。
+
+支持同机 Linux Docker 上的 `http://127.0.0.1:7897`、`localhost` 和 IPv6 回环代理。脚本识别回环代理后，先等待 PostgreSQL 健康，再仅让一次性的 `bootstrap` 使用宿主机网络，并将其数据库地址设为当前数据库容器的网桥 IP。数据库不发布新端口，常驻服务保留原有网络。外部代理继续使用容器网桥，需要允许容器连接该代理。
+
+部署代理仅用于 `bootstrap` 获取、校验引擎包，以及显式执行 `sync-firmware-db` 时下载离线数据库。Server、Frontend、Agent 等常驻服务从创建时即清空大小写形式的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 环境变量，运行阶段默认直连，无需部署完成后再次重建容器。最新版 `deploy.sh` 同样会修正缓存 Bootstrap 镜像内和已有升级状态中的 Compose 配置，因此只更新脚本即可应用这一策略。已有服务需要执行一次 `./deploy.sh up` 来更新容器环境，单独 `restart` 不会改变环境变量。平台界面中明确设置的业务代理独立于部署代理；Docker daemon 的镜像下载代理也独立配置。
+
+若出现 `service "bootstrap" didn't complete successfully: exit 1`，最新版 `deploy.sh` 会自动输出容器状态和每个服务最近 80 行日志，并在末尾再次显示 Bootstrap 最新一条日志；也可执行 `./deploy.sh logs bootstrap` 单独查看初始化错误。`Hints (not additional errors...)` 是排查建议，实际原因以服务日志为准。`init`、`migrate` 等一次性容器以状态码 0 退出属于正常情况。
+
+若日志在获取引擎包签名或 Sigstore 信任根时出现 `EOF`、TLS 错误、DNS 解析错误或超时，请检查容器访问 `auth.docker.io`、`registry-1.docker.io` 和 `tuf-repo-cdn.sigstore.dev` 的网络。核心应用镜像全部显示 `cached` 只说明镜像已在本地；初始化仍需联网获取引擎包和签名资料。关闭运行阶段的代理不能解决初始化阶段的网络失败。Docker daemon 的代理不会自动传入 `bootstrap`。需要代理时，可使用以下命令重试（先替换示例地址，并保留原部署的 `PUBLIC_HOST`、`PUBLIC_PORT` 等参数）：
+
+```bash
+SKYSHIELD_HTTP_PROXY=http://代理服务器IP:端口 \
+SKYSHIELD_HTTPS_PROXY=http://代理服务器IP:端口 \
+./deploy.sh
+```
+
+本机回环代理由上述初始化网络适配处理；外部代理必须允许容器连接。便携脚本从 shell 环境读取代理变量，不读取宿主 `.env`；仅更换镜像仓库也不能替代对 Sigstore 信任服务的访问。修复网络后重跑部署会复用已有数据卷，无需删除数据库或跳过签名校验。
 
 持久数据使用 Docker 命名卷；`tianqiong_secrets` 保存首次启动生成的数据库/JWT/AI 密钥，`tianqiong_firmware_data` 保存固件、产物和按需同步的离线 CVE 库，`lunafox_data` 保存字典及 AI 文件。备份必须包含数据库和这些卷。重启不重新生成密钥。API Key 仅通过运行时界面配置。
 
 `deploy.sh` 从 shell 环境读取 `PUBLIC_HOST`、`PUBLIC_PORT`、`OAST_PUBLIC_URL`、`SKYSHIELD_IMAGE_TAG`、`SKYSHIELD_IMAGE_REGISTRY`、`SKYSHIELD_PULL_CONCURRENCY`、`SKYSHIELD_PREPULL_FIRMWARE`，不读取宿主 `.env`。默认标签为 v0.1.4。部署命令会拉取核心应用镜像，初始化时下载并校验八个扫描引擎的元数据（带 `[i/8]` 进度日志），扫描时按需拉取引擎运行镜像。v0.1.4 已移除 BloodHound CE 集成；从 v0.1.3 及更早版本升级后，请按[移除说明](18-内网工作台设计与实现.md#bloodhound-ce-功能移除)停用旧服务。
 
-默认端口是 8443。例如 `PUBLIC_HOST=服务器IP PUBLIC_PORT=3443 sh deploy.sh`，对应访问地址为 `https://服务器IP:3443`。已有便携实例请使用最新版 `update.sh --mode docker` 升级，它会保留现有端口、访问地址、代理、`TIANQIONG_AI_SANDBOX_FALLBACK` 与 `ENGINE_INSTALL_REGISTRY`。通过 `update.sh` 升级后，后续再执行 `./deploy.sh up` / `restart` / `status` / `pull-firmware` / `sync-firmware-db` 会自动识别 `tianqiong_update_state` 卷中的 `compose.runtime.json` 并沿用已升级版本，不会静默回退到旧版。
+默认端口是 8443。例如 `PUBLIC_HOST=服务器IP PUBLIC_PORT=3443 sh deploy.sh`，对应访问地址为 `https://服务器IP:3443`。已有便携实例请使用最新版 `update.sh --mode docker` 升级，它会保留现有端口、访问地址、`TIANQIONG_AI_SANDBOX_FALLBACK` 与 `ENGINE_INSTALL_REGISTRY`。新版便携更新器单独保存 Bootstrap 的初始化代理；旧版保存在 Server 上的部署代理只用于初始化，不再传给常驻服务。通过 `update.sh` 升级后，后续再执行 `./deploy.sh up` / `restart` / `status` / `pull-firmware` / `sync-firmware-db` 会自动识别 `tianqiong_update_state` 卷中的 `compose.runtime.json` 并沿用已升级版本，不会静默回退到旧版。
 
 镜像下载直接调用 Docker Engine Socket API，在交互终端实时显示每个镜像的进度条、已下载/总字节、百分比、实时速率（MB/s）、ETA 和解压层数；重定向到日志时每 10 秒输出简洁摘要（无 ANSI 控制字符）。使用 `SKYSHIELD_PULL_PROGRESS=plain` 可强制简洁文本，`raw` 可显示原始逐层日志；通过 `SKYSHIELD_PULL_CONCURRENCY=1..6` 可调整并行拉取数（默认 2）。完整下载日志保存在 `tianqiong_deploy_logs` 卷，`./deploy.sh pull-logs` 查看最近一次日志。停滞检测按真实字节/状态变化计算，失败仅针对单个镜像重试。构建发布镜像时推荐使用 `python3 scripts/build-release-images.py --compression zstd` 进行干净的多阶段 `zstd` 构建，避免增量叠加旧镜像层并显著降低下载和解压耗时。
 

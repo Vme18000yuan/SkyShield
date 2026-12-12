@@ -24,13 +24,33 @@ import time
 import urllib.parse
 
 
+class PullSocket(socket.socket):
+    """Keep short polls below socket.makefile(), which cannot recover from a timeout."""
+
+    def __init__(self, poll_timeout):
+        super().__init__(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.poll_timeout = poll_timeout
+
+    def recv_into(self, *args, **kwargs):
+        while True:
+            self.settimeout(self.poll_timeout())
+            try:
+                return super().recv_into(*args, **kwargs)
+            except TimeoutError:
+                continue
+
+
 class UnixHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, socket_path, timeout=30.0):
+    def __init__(self, socket_path, timeout=30.0, *, poll_timeout=None):
         super().__init__("localhost", timeout=timeout)
         self._socket_path = socket_path
+        self._poll_timeout = poll_timeout
 
     def connect(self):
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if self._poll_timeout is None:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        else:
+            sock = PullSocket(self._poll_timeout)
         sock.settimeout(self.timeout)
         sock.connect(self._socket_path)
         self.sock = sock
@@ -279,33 +299,33 @@ class PullSupervisor:
             if self.mode == "plain":
                 self.emit_line(f"  [..] [{st['idx']}/{len(self.images)}] Pulling {st['name']} (attempt {attempt}/{self.attempts})")
 
-            conn = UnixHTTPConnection(self.socket_path, timeout=1.0)
             last_activity = time.monotonic()
             last_plain = last_activity
             last_sig = (0, 0, ())
+            waiting_for = "registry response"
+
+            def poll_timeout():
+                if self.stop_event.is_set():
+                    raise InterruptedError("pull cancelled")
+                if not self.idle_timeout:
+                    return 1.0
+                remaining = self.idle_timeout - (time.monotonic() - last_activity)
+                if remaining <= 0:
+                    raise TimeoutError(f"no {waiting_for} for {self.idle_timeout}s")
+                return min(1.0, remaining)
+
+            conn = UnixHTTPConnection(self.socket_path, timeout=1.0, poll_timeout=poll_timeout)
             try:
                 conn.request("POST", f"/images/create?{query}", headers=headers)
-                resp = None
-                while resp is None:
-                    if self.stop_event.is_set():
-                        return False
-                    try:
-                        resp = conn.getresponse()
-                    except TimeoutError:
-                        if self.idle_timeout > 0 and time.monotonic() - last_activity >= self.idle_timeout:
-                            raise TimeoutError(f"no registry response for {self.idle_timeout}s")
+                resp = conn.getresponse()
                 if resp.status >= 400:
                     body = resp.read(2048).decode("utf-8", "replace").strip()
                     raise RuntimeError(f"HTTP {resp.status}: {body}")
 
+                waiting_for = "download progress"
+                last_activity = time.monotonic()
                 while not self.stop_event.is_set():
-                    try:
-                        raw_line = resp.readline()
-                    except TimeoutError:
-                        now = time.monotonic()
-                        if self.idle_timeout > 0 and now - last_activity >= self.idle_timeout:
-                            raise TimeoutError(f"no download progress for {self.idle_timeout}s")
-                        continue
+                    raw_line = resp.readline()
                     if not raw_line:
                         break
                     raw_line = raw_line.strip()

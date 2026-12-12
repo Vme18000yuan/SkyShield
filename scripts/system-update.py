@@ -28,6 +28,10 @@ MODE = None
 STATE = None
 PORTABLE = False
 PORTABLE_CONFIG = {}
+PORTABLE_PROXY_KEYS = {
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+}
 FIRMWARE_POLICY = None
 ACTIVE = {"queued", "preparing", "backing_up", "updating", "restarting", "verifying"}
 SECRET_NAMES = ("db_password", "jwt_secret", "ai_encryption_key")
@@ -534,13 +538,22 @@ def prepare_portable_runtime(target, log, *, compose_file=None, destination=None
     # would append an old/default published port instead of replacing it.
     env = dict(os.environ, SKYSHIELD_IMAGE_TAG=target["tag"])
     spec = json.loads(command(["docker", "compose", "--env-file", "/dev/null", "--project-name", "tianqiong", "-f", compose_file or ROOT / "compose.release.yaml", "--profile", "tools", "config", "--format", "json"], env=env))
-    retained_env = PORTABLE_CONFIG.get("environment", {})
+    saved_env = PORTABLE_CONFIG.get("environment", {})
+    retained_env = {key: value for key, value in saved_env.items() if key not in PORTABLE_PROXY_KEYS}
+    # Accept legacy snapshots, but keep their proxy only on initialization.
+    bootstrap_env = {key: value for key, value in saved_env.items() if key in PORTABLE_PROXY_KEYS}
+    bootstrap_env.update({key: value for key, value in PORTABLE_CONFIG.get("bootstrapEnvironment", {}).items()
+                          if key in PORTABLE_PROXY_KEYS})
     for name, service in spec["services"].items():
         component = "bootstrap" if name in ("init", "migrate", "cert-init", "volume-preflight", "bootstrap") else name
         if component in target["images"]:
             service["image"] = target["images"][component]
         if name in ("server", "bootstrap", "migrate", "cert-init"):
             service.setdefault("environment", {}).update(retained_env)
+        if name == "bootstrap":
+            service.setdefault("environment", {}).update(bootstrap_env)
+        else:
+            service.setdefault("environment", {}).update({key: "" for key in PORTABLE_PROXY_KEYS})
         if name == "agent" and retained_env.get("ENGINE_INSTALL_REGISTRY"):
             service.setdefault("environment", {})["ENGINE_INSTALL_REGISTRY"] = retained_env["ENGINE_INSTALL_REGISTRY"]
         if name in PORTABLE_CONFIG.get("ports", {}):

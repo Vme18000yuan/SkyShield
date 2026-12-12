@@ -50,14 +50,47 @@ case "$1" in
     if [ -n "${FAKE_SERVER_ID:-}" ]; then echo "$FAKE_SERVER_ID"; fi
     ;;
   inspect)
+    case "$*" in
+      *NetworkSettings.Networks*) echo "${FAKE_DB_IP-172.30.0.5}"; exit 0 ;;
+    esac
     if [ -n "${FAKE_SERVER_FW_IMAGE:-}" ]; then echo "SKYSHIELD_FIRMWARE_WORKER_IMAGE=$FAKE_SERVER_FW_IMAGE"; fi
     ;;
   compose)
     case " $* " in
+      *' config --services '*)
+        echo 'bootstrap server frontend agent nginx postgres redis loki migrate init cert-init volume-preflight firmware-worker'
+        ;;
+      *' config --format json '*)
+        printf '{"services":{"bootstrap":{"image":"fixture:1","environment":{"HTTP_PROXY":"%s","DB_HOST":"postgres"},"networks":{"default":null}},"server":{"image":"fixture:1","environment":{"HTTP_PROXY":"","HTTPS_PROXY":""},"networks":{"default":null}}}}\n' "${FAKE_BOOTSTRAP_PROXY:-}"
+        ;;
       *' config --images '*)
         if [ "${FAKE_CONFIG_IMAGES:-}" != "" ]; then
           printf '%s\n' "$FAKE_CONFIG_IMAGES"
         fi
+        ;;
+      *' up -d '*)
+        case " $* " in
+          *' postgres '*) exit "${FAKE_DB_UP_EXIT:-0}" ;;
+        esac
+        for arg in "$@"; do
+          case "$arg" in
+            /tmp/skyshield-bootstrap-network.*) cp "$arg" "$FAKE_STATE/runtime-compose.json" ;;
+          esac
+        done
+        if [ "${FAKE_UP_EXIT:-0}" != 0 ]; then
+          echo 'service "bootstrap" did not complete successfully: exit 1' >&2
+          exit "$FAKE_UP_EXIT"
+        fi
+        echo 'compose completed'
+        ;;
+      *' ps --all '*)
+        if [ "${FAKE_DIAGNOSTICS_FAIL:-0}" = 1 ]; then exit 17; fi
+        echo 'tianqiong-bootstrap-1  Exited (1)'
+        ;;
+      *' ps --quiet postgres '*) echo "${FAKE_DB_ID-postgres-fixture}" ;;
+      *' logs --no-color '*)
+        if [ "${FAKE_DIAGNOSTICS_FAIL:-0}" = 1 ]; then exit 18; fi
+        echo 'bootstrap | load Sigstore trusted root: Get "https://tuf-repo-cdn.sigstore.dev/15.root.json": EOF'
         ;;
       *' pull '*)
         case " $* " in *' firmware-worker '*) phase=firmware ;; *) phase=application ;; esac
@@ -108,12 +141,13 @@ class _ThreadingUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStr
 class MockDockerSocket:
     """In-process Unix-socket HTTP server mimicking Docker Engine /images APIs."""
 
-    def __init__(self, sock_path, *, cached=(), stall_once=(), fail_always=(), slow_ticks=0):
+    def __init__(self, sock_path, *, cached=(), stall_once=(), fail_always=(), slow_ticks=0, progress_gap=0):
         self.sock_path = str(sock_path)
         self.cached = set(cached)
         self.stall_once = set(stall_once)
         self.fail_always = set(fail_always)
         self.slow_ticks = slow_ticks
+        self.progress_gap = progress_gap
         self.pull_counts = {}
         self.stalled_done = set()
         self.lock = threading.Lock()
@@ -180,6 +214,9 @@ class MockDockerSocket:
                         send_event({"id": "aaa111", "status": "Downloading", "progressDetail": {"current": 1024 * 1024, "total": 10 * 1024 * 1024}})
                         time.sleep(5.0)
                     else:
+                        if parent.progress_gap:
+                            send_event({"id": "layer01", "status": "Waiting"})
+                            time.sleep(parent.progress_gap)
                         total = 20 * 1024 * 1024
                         steps = max(4, parent.slow_ticks)
                         for idx in range(1, steps + 1):
@@ -232,6 +269,7 @@ class DeployPullTest(unittest.TestCase):
             SKYSHIELD_PULL_PROGRESS='plain',
             SKYSHIELD_PULL_ATTEMPTS='1',
             SKYSHIELD_PREPULL_FIRMWARE='0',
+            SKYSHIELD_AUTO_PROXY='0',
         )
 
     def run_runtime(self, mode='success', args=('up',), **settings):
@@ -250,6 +288,67 @@ class DeployPullTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.lines('pulls'), ['application'])
         self.assertIn('./deploy.sh pull-firmware', result.stdout)
+        self.assertFalse((self.root / 'runtime-compose.json').exists())
+
+    def test_local_initialization_proxy_uses_host_network_only_for_bootstrap(self):
+        for proxy in ('http://127.0.0.1:7897', 'http://fixture:password@localhost:7897', 'http://[::1]:7897'):
+            with self.subTest(proxy=proxy):
+                result = self.run_runtime(FAKE_BOOTSTRAP_PROXY=proxy)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                spec = json.loads((self.root / 'runtime-compose.json').read_text())
+                bootstrap = spec['services']['bootstrap']
+                self.assertEqual(bootstrap['network_mode'], 'host')
+                self.assertNotIn('networks', bootstrap)
+                self.assertEqual(bootstrap['environment']['DB_HOST'], '172.30.0.5')
+                self.assertEqual(bootstrap['environment']['HTTP_PROXY'], proxy)
+                self.assertNotIn('network_mode', spec['services']['server'])
+                self.assertEqual(spec['services']['server']['environment']['HTTP_PROXY'], '')
+                self.assertNotIn('fixture:password', result.stdout)
+                calls = self.lines('calls')
+                db_start = next(i for i, line in enumerate(calls) if ' up -d ' in f' {line} ' and line.endswith(' postgres'))
+                bootstrap_start = next(i for i, line in enumerate(calls) if ' up -d ' in f' {line} ' and 'skyshield-bootstrap-network.' in line)
+                self.assertLess(db_start, bootstrap_start)
+
+    def test_local_proxy_does_not_start_application_when_database_setup_fails(self):
+        result = self.run_runtime(FAKE_BOOTSTRAP_PROXY='http://localhost:7897', FAKE_DB_UP_EXIT='23')
+        self.assertEqual(result.returncode, 23, result.stdout)
+        self.assertNotIn('is ready:', result.stdout)
+        self.assertFalse((self.root / 'runtime-compose.json').exists())
+
+    def test_nonlocal_initialization_proxy_keeps_bridge_network(self):
+        result = self.run_runtime(FAKE_BOOTSTRAP_PROXY='http://proxy.example:7897')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.root / 'runtime-compose.json').exists())
+
+    def test_launcher_discovers_desktop_proxy_and_respects_explicit_disable(self):
+        gsettings = self.bin / 'gsettings'
+        gsettings.write_text('''#!/bin/sh
+case "$*" in
+  *' mode') echo "'manual'" ;;
+  *' use-authentication') echo false ;;
+  *' host') echo "'127.0.0.1'" ;;
+  *' port') echo 7897 ;;
+esac
+''')
+        gsettings.chmod(0o755)
+        proxy_keys = ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy',
+                      'SKYSHIELD_HTTP_PROXY', 'SKYSHIELD_HTTPS_PROXY')
+        env = {key: value for key, value in self.env.items() if key not in proxy_keys}
+        env.update(SKYSHIELD_RELEASE_RUNTIME='0', SKYSHIELD_AUTO_PROXY='1')
+        result = subprocess.run(['/bin/sh', str(SCRIPT), 'up'], env=env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('desktop proxy', result.stderr)
+        run = next(line for line in self.lines('calls') if line.startswith('run '))
+        self.assertIn('SKYSHIELD_HTTP_PROXY=http://127.0.0.1:7897', run)
+        self.assertIn('SKYSHIELD_PROXY_CONFIGURED=1', run)
+
+        (self.root / 'calls').unlink()
+        env.update(SKYSHIELD_HTTP_PROXY='', SKYSHIELD_HTTPS_PROXY='')
+        result = subprocess.run(['/bin/sh', str(SCRIPT), 'up'], env=env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('desktop proxy', result.stderr)
+        run = next(line for line in self.lines('calls') if line.startswith('run '))
+        self.assertNotIn('127.0.0.1:7897', run)
 
     def test_with_firmware_flag_and_pull_firmware_action_pull_worker(self):
         result = self.run_runtime('success', args=('up', '--with-firmware'))
@@ -335,6 +434,23 @@ class DeployPullTest(unittest.TestCase):
         self.assertIn('failed after 2 attempts', result.stdout)
         self.assertEqual(self.lines('pulls'), ['application', 'application'])
         self.assertFalse(any(' up -d ' in f' {line} ' for line in self.lines('calls')))
+
+    def test_failed_startup_shows_container_error_and_keeps_exit_status(self):
+        result = self.run_runtime(FAKE_UP_EXIT='42')
+        self.assertEqual(result.returncode, 42, result.stdout)
+        self.assertIn('tianqiong-bootstrap-1  Exited (1)', result.stdout)
+        self.assertIn('load Sigstore trusted root:', result.stdout)
+        self.assertIn('SKYSHIELD_HTTPS_PROXY', result.stdout)
+        self.assertIn('Hints (not additional errors;', result.stdout)
+        self.assertIn('./deploy.sh logs bootstrap', result.stdout)
+        self.assertNotIn('is ready:', result.stdout)
+        self.assertEqual(sum(' up -d ' in f' {call} ' for call in self.lines('calls')), 1)
+
+    def test_unavailable_diagnostics_do_not_mask_startup_failure(self):
+        result = self.run_runtime(FAKE_UP_EXIT='42', FAKE_DIAGNOSTICS_FAIL='1')
+        self.assertEqual(result.returncode, 42, result.stdout)
+        self.assertIn('./deploy.sh logs bootstrap', result.stdout)
+        self.assertNotIn('is ready:', result.stdout)
 
     def test_idle_timeout_can_be_disabled(self):
         result = self.run_runtime('delayed', SKYSHIELD_PULL_IDLE_TIMEOUT='0')
@@ -541,6 +657,29 @@ class DeployPullTest(unittest.TestCase):
             log_text = log_file.read_text()
             self.assertIn('CACHED ' + img_cached, log_text)
             self.assertIn('DONE ' + img_stall, log_text)
+
+    def test_quiet_progress_stream_survives_one_second_poll(self):
+        image = 'example.test/slow:1'
+        images_file = self.root / 'images.txt'
+        images_file.write_text(image + '\n')
+        for entry in ('deploy', 'helper'):
+            sock_path = self.root / f'{entry}.sock'
+            with self.subTest(entry=entry), MockDockerSocket(sock_path, progress_gap=1.3) as mock:
+                if entry == 'deploy':
+                    result = self.run_runtime(
+                        args=('pull',), SKYSHIELD_PULL_BACKEND='auto',
+                        SKYSHIELD_DOCKER_SOCK_INTERNAL=str(sock_path),
+                        SKYSHIELD_PULL_IDLE_TIMEOUT='3', FAKE_CONFIG_IMAGES=image,
+                    )
+                else:
+                    result = subprocess.run(
+                        ['python3', str(PULLER), '--socket', str(sock_path),
+                         '--images-file', str(images_file), '--attempts', '1', '--idle-timeout', '0'],
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=8,
+                    )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn('slow:1 (20.0MB,', result.stdout)
+                self.assertEqual(mock.pull_counts, {image: 1})
 
     def test_deploy_inline_socket_puller_works_end_to_end_with_unix_socket(self):
         sock_path = self.root / 'docker-inline.sock'

@@ -14,13 +14,15 @@ import time
 from release_source import REPOSITORY, latest_release_tag
 
 STATE = Path("/var/lib/skyshield-update")
+PROXY_ENVIRONMENT = {
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+}
 ENVIRONMENT = {
     "PUBLIC_HOST", "PUBLIC_PORT",
     "OAST_PUBLIC_URL", "OAST_HTTP_LISTEN", "OAST_DNS_LISTEN", "OAST_DNS_ZONE", "OAST_DNS_ANSWER_IP",
     "TIANQIONG_AI_SANDBOX_FALLBACK",
     "ENGINE_INSTALL_REGISTRY",
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
 }
 
 
@@ -39,12 +41,22 @@ def requested_action(argv):
     return "upgrade"
 
 
-def saved_configuration(server, nginx, agent=None):
+def saved_configuration(server, nginx, agent=None, bootstrap=None):
     environment = {}
     for item in server["Config"].get("Env", []):
         key, separator, value = item.partition("=")
         if separator and key in ENVIRONMENT:
             environment[key] = value
+    # Older releases shared the proxy with server. Retain it for initialization
+    # only, preferring the actual bootstrap container's configuration.
+    bootstrap_environment = {}
+    for info in (server, bootstrap):
+        if info is None:
+            continue
+        for item in info["Config"].get("Env", []):
+            key, separator, value = item.partition("=")
+            if separator and key in PROXY_ENVIRONMENT:
+                bootstrap_environment[key] = value
     if agent and not environment.get("ENGINE_INSTALL_REGISTRY"):
         for item in agent["Config"].get("Env", []):
             key, separator, value = item.partition("=")
@@ -71,7 +83,7 @@ def saved_configuration(server, nginx, agent=None):
     for name, network in server["NetworkSettings"].get("Networks", {}).items():
         if name != "tianqiong_default":
             extra[name] = [alias for alias in (network.get("Aliases") or []) if alias != server.get("Id")]
-    return {"environment": environment, "ports": ports, "extraNetworks": extra}
+    return {"environment": environment, "bootstrapEnvironment": bootstrap_environment, "ports": ports, "extraNetworks": extra}
 
 
 def initialize_checkout(root):
@@ -170,6 +182,7 @@ def main():
 
         server, postgres, nginx = _validate_portable_containers(updater)
         agent = updater.optional_container("agent")
+        bootstrap = updater.optional_container("bootstrap")
         initialize_checkout(root)
         updater.ROOT = root
         system_id = updater.query("SELECT system_identifier FROM pg_control_system()")
@@ -189,7 +202,7 @@ def main():
                 with (secrets / name).open("wb") as output:
                     output.write(raw)
                 (secrets / name).chmod(0o600)
-            updater.PORTABLE_CONFIG = saved_configuration(server, nginx, agent=agent)
+            updater.PORTABLE_CONFIG = saved_configuration(server, nginx, agent=agent, bootstrap=bootstrap)
             updater.private_json(updater.ROOT / ".local/portable-runtime.json", updater.PORTABLE_CONFIG)
             return updater.main()
         finally:

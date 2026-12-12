@@ -66,7 +66,7 @@ else:
             self.assertIsNone(json.loads(output.getvalue())["installed"])
             self.assertFalse((root / "source").exists())
 
-    def test_configuration_keeps_published_ports_proxies_and_external_mcp_networks(self):
+    def test_configuration_scopes_legacy_proxy_to_bootstrap_and_keeps_ports_and_networks(self):
         server = {
             "Id": "id",
             "Config": {
@@ -87,13 +87,46 @@ else:
             result["environment"],
             {
                 "PUBLIC_PORT": "3443",
-                "HTTPS_PROXY": "http://proxy:8080",
                 "TIANQIONG_AI_SANDBOX_FALLBACK": "compat",
                 "ENGINE_INSTALL_REGISTRY": "mirror.corp.local",
             },
         )
+        self.assertEqual(result["bootstrapEnvironment"], {"HTTPS_PROXY": "http://proxy:8080"})
         self.assertEqual(result["ports"]["nginx"][0]["published"], "3443")
         self.assertEqual(result["extraNetworks"], {"afrog_private": ["server"]})
+
+    def test_configuration_retains_bootstrap_proxy_when_server_runs_direct(self):
+        server = {"Config": {"Env": ["HTTP_PROXY=", "HTTPS_PROXY=", "https_proxy="]},
+                  "HostConfig": {"PortBindings": {}}, "NetworkSettings": {"Networks": {}}}
+        nginx = {"HostConfig": {"PortBindings": {}}}
+        bootstrap = {"Config": {"Env": ["HTTP_PROXY=http://init-proxy:8080", "HTTPS_PROXY=http://init-proxy:8080",
+                                         "NO_PROXY=postgres,localhost", "DB_PASSWORD=fixture-do-not-copy"]}}
+        retained = portable.saved_configuration(server, nginx, bootstrap=bootstrap)
+        self.assertEqual(retained["environment"], {})
+        self.assertEqual(retained["bootstrapEnvironment"], {
+            "HTTP_PROXY": "http://init-proxy:8080", "HTTPS_PROXY": "http://init-proxy:8080",
+            "https_proxy": "", "NO_PROXY": "postgres,localhost",
+        })
+
+    def test_render_keeps_initialization_proxy_out_of_every_resident_service(self):
+        for retained in (
+            {"environment": {"HTTPS_PROXY": "http://init-proxy:8080"}},
+            {"environment": {}, "bootstrapEnvironment": {"HTTPS_PROXY": "http://init-proxy:8080"}},
+        ):
+            with self.subTest(retained=retained), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
+                spec = {"services": {name: {"image": "fixture:1", "environment": {"https_proxy": "http://old-proxy:8080"}}
+                                     for name in ("server", "bootstrap", "migrate", "frontend", "agent", "nginx", "redis")}}
+                with (patch.object(updater, "STATE", state), patch.object(updater, "PORTABLE_CONFIG", retained),
+                      patch.object(updater, "docker_server_major", return_value=26),
+                      patch.object(updater, "command", return_value=json.dumps(spec))):
+                    updater.prepare_portable_runtime({"tag": "v0.1.4", "images": {}}, None)
+                rendered = json.loads((state / "compose.runtime.json").read_text())
+                self.assertEqual(rendered["services"]["bootstrap"]["environment"]["HTTPS_PROXY"], "http://init-proxy:8080")
+                for name, service in rendered["services"].items():
+                    if name != "bootstrap":
+                        for key in updater.PORTABLE_PROXY_KEYS:
+                            self.assertEqual(service["environment"][key], "", (name, key))
 
     def test_render_replaces_ports_and_pins_every_bootstrap_and_worker_reference(self):
         with tempfile.TemporaryDirectory() as directory:
