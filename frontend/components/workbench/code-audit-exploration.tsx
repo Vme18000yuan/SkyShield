@@ -20,7 +20,10 @@ export function CodeAuditExploration({ taskId, workbenchKind = "code_audit" }: {
       if (task.workbenchKind !== workbenchKind) throw new Error("此任务不属于当前工作台")
       return { ...await AITaskService.graph(taskId), taskGoal: task.goal, taskCreatedAt: task.createdAt, taskState: task.status }
     },
-    refetchInterval: 3000,
+    refetchInterval: query => {
+      const state = query.state.data?.execution?.state ?? query.state.data?.taskState
+      return state && ["done", "ended", "failed", "timeout", "stopped", "interrupted"].includes(state) ? 30000 : 3000
+    },
   })
   const data = useMemo(() => {
     const nodes: TaskNode[] = (graph.data?.nodes ?? []).map(node => ({ id: node.id, type: node.kind as ExploreKind, state: node.state, priority: node.priority, payload: JSON.stringify(node.payload), ts: node.createdAt, origin: node.inherited ? "inherited" : node.readOnly ? "evidence_projection" : workbenchKind, inherited: node.inherited, source_task_id: node.sourceTaskId, delete_reason: node.deleteReason }))
@@ -34,7 +37,7 @@ export function CodeAuditExploration({ taskId, workbenchKind = "code_audit" }: {
   if (graph.error) return <div role="alert" className="p-4">探索图加载失败：{graph.error.message}<Button variant="link" onClick={() => void graph.refetch()}>重试</Button></div>
   if (graph.isPending) return <Skeleton className="h-[65vh] w-full" />
   return <div className="flex min-h-0 flex-col gap-2">
-    <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground"><span>按起点、目标、意图、事实、漏洞 / 提示、结束分层展示完整探索图，保留分叉、汇合与共享证据。悬停高亮上下游，点击查看详情。</span><Button variant="ghost" size="sm" onClick={() => void graph.refetch()} disabled={graph.isFetching}>刷新</Button></div>
+    <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground"><span>展示整个任务的记录，包含各对话分段和共享证据。悬停高亮上下游，点击查看详情。</span><Button variant="ghost" size="sm" onClick={() => void graph.refetch()} disabled={graph.isFetching}>刷新</Button></div>
     {graph.data?.truncated && <p role="status" className="text-sm text-muted-foreground">当前图已达到节点显示上限，未显示部分不代表未执行。</p>}
     {graph.data?.projected && <p role="status" className="text-sm text-muted-foreground">部分链路依据已保存的审计阶段与源码证据还原，标为“证据还原”；原始记录与报告保持不变。</p>}
     <ExplorationGraph key={taskId} nodes={data.nodes} edges={data.edges} className="h-[65vh] min-h-80 border" emptyHint="暂无探索节点。与 Agent 对话后将显示实际登记的意图、事实与发现。" />

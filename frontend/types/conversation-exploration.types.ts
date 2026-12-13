@@ -26,6 +26,7 @@ export type TimelineText = { activityId?: string; text: string }
 export type TimelineCounts = { steps: number; returned: number; failed: number; interrupted: number; pending: number; missing: number; measured: number; overlap: number }
 export type TimelineFinding = {
   receiptId: string; vulnerabilityId: number; title: string; severity: string; reviewed: boolean
+  registeredAt?: string
   sourceActivityId?: string; step?: number; evidenceSources?: { activityId: string; step: number }[]
 }
 export type TimelineStep = {
@@ -42,6 +43,8 @@ export type TimelineCheck = { text: string; state: string; source: string; activ
 export type ConversationTimeline = {
   run: (ConversationExploreRun & { terminalReason?: string }) | null; runs: ConversationExploreRun[]; runsBefore?: string
   request: TimelineText; conclusion: TimelineText; counts: TimelineCounts; sections: TimelineSection[]; steps: TimelineStep[]
+  terminalRecord?: TimelineText; lastProgress?: TimelineText
+  from?: number; positionAdjusted?: boolean; mapFindings?: TimelineFinding[]
   checks: TimelineCheck[]; checksTruncated: boolean; findings: TimelineFinding[]; findingCount: number
   nextFinding?: string; previous?: number; next?: number
 }

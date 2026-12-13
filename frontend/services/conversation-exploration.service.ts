@@ -8,6 +8,6 @@ export async function getConversationExplorationDetail(id: string, activity: str
   return (await api.get<{ detail: string }>(`/aiConversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(activity)}`, { signal })).data.detail
 }
 
-export async function getConversationTimeline(id: string, run: string, beforeRun: string, from: number, afterFinding: string, signal?: AbortSignal) {
-  return (await api.get<ConversationTimeline>(`/aiConversations/${encodeURIComponent(id)}/exploration`, { params: { view: "timeline", run: run || undefined, beforeRun: beforeRun || undefined, from, afterFinding: afterFinding || undefined }, signal })).data
+export async function getConversationTimeline(id: string, run: string, beforeRun: string, from: number, afterFinding: string, signal?: AbortSignal, anchor?: string) {
+  return (await api.get<ConversationTimeline>(`/aiConversations/${encodeURIComponent(id)}/exploration`, { params: { view: "timeline", run: run || undefined, beforeRun: beforeRun || undefined, from, anchor, afterFinding: afterFinding || undefined }, signal })).data
 }

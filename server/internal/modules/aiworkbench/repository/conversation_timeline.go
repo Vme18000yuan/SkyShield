@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -18,7 +19,11 @@ const timelinePageSize = 24
 const findingPageSize = 16
 
 func (s *ConversationStore) ReadConversationTimeline(ctx context.Context, user int, conversation, run, beforeRun string, from int, afterFinding int64) (*ai.ConversationTimeline, error) {
-	out := &ai.ConversationTimeline{Sections: []ai.TimelineSection{}, Steps: []ai.TimelineStep{}, Checks: []ai.TimelineCheck{}, Findings: []ai.TimelineFinding{}}
+	return s.ReadConversationTimelineAt(ctx, user, conversation, run, beforeRun, from, afterFinding, 0)
+}
+
+func (s *ConversationStore) ReadConversationTimelineAt(ctx context.Context, user int, conversation, run, beforeRun string, from int, afterFinding, anchor int64) (*ai.ConversationTimeline, error) {
+	out := &ai.ConversationTimeline{Sections: []ai.TimelineSection{}, Steps: []ai.TimelineStep{}, Checks: []ai.TimelineCheck{}, Findings: []ai.TimelineFinding{}, MapFindings: []ai.TimelineFinding{}, From: 1}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var title string
 		err := tx.Raw("SELECT c.title"+ownedConversation, assets.DefaultTenantID, user, conversation).Row().Scan(&title)
@@ -36,11 +41,12 @@ func (s *ConversationStore) ReadConversationTimeline(ctx context.Context, user i
 		if out.Run == nil {
 			return nil
 		}
-		scope := []any{assets.DefaultTenantID, user, conversation, out.Run.ID}
-		if err = readTimelineSteps(tx, scope, from, afterFinding, out); err != nil {
+		key := timelineKey{user, conversation, out.Run.ID}
+		if err = s.readTimelineSteps(tx, key, from, afterFinding, anchor, out); err != nil {
 			return err
 		}
 
+		scope := key.params()
 		const textFrom = ` FROM ai_conversation_activity WHERE tenant_id=? AND owner_user_id=? AND conversation_id=? AND run_id=? `
 		var request struct{ ActivityID, Text, Summary string }
 		if err = tx.Raw(`SELECT id::text AS activity_id,left(COALESCE(NULLIF(detail,''),summary),131072) AS text,left(summary,900) AS summary`+textFrom+" AND kind='user' ORDER BY id LIMIT 1", scope...).Scan(&request).Error; err != nil {
@@ -49,13 +55,36 @@ func (s *ConversationStore) ReadConversationTimeline(ctx context.Context, user i
 		out.Request = ai.TimelineText{ActivityID: request.ActivityID, Text: userRequestText(request.Text, request.Summary)}
 		addUserChecks(out)
 		out.Request.Text = previewText(out.Request.Text, 900)
-		if !out.Run.Running {
-			err = tx.Raw(`SELECT id::text AS activity_id,left(COALESCE(NULLIF(detail,''),summary),3000) AS text`+textFrom+`
-              AND kind IN ('assistant_message','result','text') AND COALESCE(NULLIF(detail,''),summary)<>''
-              ORDER BY CASE kind WHEN 'assistant_message' THEN 0 WHEN 'result' THEN 1 ELSE 2 END,id DESC LIMIT 1`, scope...).Scan(&out.Conclusion).Error
-			out.Conclusion.Text = previewText(out.Conclusion.Text, 900)
+		if out.Run.Running {
+			return nil
 		}
-		return err
+		// A progress message may contain a plan that was never carried out.
+		// Only a successful terminal answer can populate the conclusion.
+		const textQuery = `SELECT id::text AS activity_id, is_error, left(COALESCE(NULLIF(detail,''),summary),3000) AS text` + textFrom
+		var terminal struct {
+			ActivityID, Text string
+			IsError          bool
+		}
+		if err := tx.Raw(textQuery+" AND kind IN ('assistant_message','result') ORDER BY id DESC LIMIT 1", scope...).Scan(&terminal).Error; err != nil {
+			return err
+		}
+		if terminal.ActivityID != "" {
+			record := ai.TimelineText{ActivityID: terminal.ActivityID, Text: previewText(terminal.Text, 900)}
+			if !terminal.IsError && out.Run.Status == "completed" {
+				out.Conclusion = record
+				return nil
+			}
+			out.TerminalRecord = &record
+		}
+		var progress ai.TimelineText
+		if err := tx.Raw(textQuery+" AND kind='text' ORDER BY id DESC LIMIT 1", scope...).Scan(&progress).Error; err != nil {
+			return err
+		}
+		if progress.ActivityID != "" {
+			progress.Text = previewText(progress.Text, 900)
+			out.LastProgress = &progress
+		}
+		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	return out, err
 }
@@ -214,7 +243,7 @@ func readTimelineReceipts(tx *gorm.DB, scope []any, after int64, calls []timelin
 		}
 	}
 	rows, err := tx.Raw(`SELECT p.id,p.tool_use_id,COALESCE(p.source_activity_id,0),p.created_at,p.vulnerability_id,p.evidence_activity_ids,
-      left(COALESCE(NULLIF(v.display_name,''),NULLIF(p.report->>'name',''),v.vuln_type),200),v.severity,v.reviewed
+      left(COALESCE(NULLIF(p.report->>'name',''),NULLIF(p.report->>'vuln_type',''),NULLIF(v.display_name,''),v.vuln_type),200),v.severity,v.reviewed
       FROM ai_conversation_vulnerability_report p JOIN vulnerability v ON v.id=p.vulnerability_id
       WHERE p.tenant_id=? AND p.owner_user_id=? AND p.conversation_id=? AND p.run_id=? ORDER BY p.id`, scope...).Rows()
 	if err != nil {
@@ -231,6 +260,7 @@ func readTimelineReceipts(tx *gorm.DB, scope []any, after int64, calls []timelin
 			return err
 		}
 		f.ReceiptID = positiveActivityID(id)
+		f.RegisteredAt = at
 		if title := previewText(f.Title, 200); title != "" {
 			f.Title = title
 		} else {
@@ -253,6 +283,10 @@ func readTimelineReceipts(tx *gorm.DB, scope []any, after int64, calls []timelin
 			scoreTopics(&calls[i].purpose.scores, f.Title, 6)
 		}
 		out.FindingCount++
+		// The diagram has a stable preview, independent of the list's cursor.
+		if len(out.MapFindings) < findingPageSize {
+			out.MapFindings = append(out.MapFindings, f)
+		}
 		if id > after {
 			if len(out.Findings) < findingPageSize {
 				out.Findings = append(out.Findings, f)
@@ -308,18 +342,30 @@ func sectionWidth(total int) int {
 	return width
 }
 
-func readTimelineSteps(tx *gorm.DB, scope []any, from int, afterFinding int64, out *ai.ConversationTimeline) error {
-	calls, err := readStepMetadata(tx, scope)
+func (s *ConversationStore) readTimelineSteps(tx *gorm.DB, key timelineKey, from int, afterFinding, anchor int64, out *ai.ConversationTimeline) error {
+	scope := key.params()
+	calls, err := s.timelineCalls(tx, key)
 	if err != nil {
 		return err
 	}
-	markMeasuredOverlap(calls)
 	if err = readTimelineReceipts(tx, scope, afterFinding, calls, out); err != nil {
 		return err
 	}
 	var todoID int64
 	textIDs := []int64{}
 	total := len(calls)
+	if anchor > 0 {
+		i, found := slices.BinarySearchFunc(calls, anchor, func(call timelineMeta, id int64) int {
+			return cmp.Compare(call.id, id)
+		})
+		from = i + 1
+		out.PositionAdjusted = !found
+	}
+	if from > max(total, 1) {
+		from = max(total, 1)
+		out.PositionAdjusted = true
+	}
+	out.From = from
 	out.Sections = timelineSections(calls)
 	sectionIndex := 0
 	for i, m := range calls {

@@ -14,7 +14,10 @@ import (
 	"gorm.io/gorm"
 )
 
-type ConversationStore struct{ db *gorm.DB }
+type ConversationStore struct {
+	db       *gorm.DB
+	timeline timelineCallCache
+}
 
 func NewConversationStore(db *gorm.DB) *ConversationStore { return &ConversationStore{db: db} }
 

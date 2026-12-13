@@ -5,15 +5,21 @@ import { useLocale, useTranslations } from "next-intl"
 import { ChevronRight, Clock, semanticIcons } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { VulnerabilityEvidencePanel } from "@/components/vulnerabilities/vulnerability-evidence-panel"
+import { textRole } from "@/lib/typography"
 import { useConversationTimelineSource } from "@/hooks/use-conversation-timeline"
-import type { TimelineFinding, TimelineStep } from "@/types/conversation-exploration.types"
+import type { TimelineFinding, TimelineStep, TimelineText } from "@/types/conversation-exploration.types"
 import { timelineCaption } from "./conversation-timeline-labels"
 
 export type TraceSelection =
   | { kind: "step"; step: TimelineStep }
   | { kind: "finding"; finding: TimelineFinding }
   | { kind: "record"; id?: string; title: string; text: string }
+  | { kind: "outcome" }
+
+export type TraceDetail = Exclude<TraceSelection, { kind: "outcome" }>
+  | { kind: "outcome"; title: string; text: string; id?: string; terminalRecord?: TimelineText; lastProgress?: TimelineText }
 
 function StepCard({ step, select }: { step: TimelineStep; select: (s: TraceSelection) => void }) {
   const t = useTranslations("aiChat.exploration")
@@ -72,7 +78,7 @@ function SavedRecord({ user, conversation, id, label }: { user: number; conversa
     {open && (query.isError ? <Button size="sm" variant="link" onClick={() => void query.refetch()}>{t("retryDetail")}</Button> : query.isPending ? <p>{t("loading")}</p> : <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 font-mono text-xs">{query.data || t("noSummary")}</pre>)}
   </details>
 }
-export function TimelineDetails({ selected, user, conversation, close, go }: { selected: TraceSelection; user: number; conversation: string; close: () => void; go: (step: number) => void }) {
+export function TimelineDetails({ selected, user, conversation, run, close, go }: { selected: TraceDetail; user: number; conversation: string; run: string; close: () => void; go: (step: number) => void }) {
   const t = useTranslations("aiChat.exploration")
   const locale = useLocale()
   const step = selected.kind === "step" ? selected.step : null
@@ -80,9 +86,9 @@ export function TimelineDetails({ selected, user, conversation, close, go }: { s
   const sources = new Map(finding?.evidenceSources?.map(source => [source.activityId, source] as const))
   const format = (value: string) => new Date(value).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3 } as Intl.DateTimeFormatOptions)
   return <Sheet open onOpenChange={open => { if (!open) close() }}><SheetContent side="right" className="flex w-full flex-col sm:max-w-xl">
-    <SheetHeader><SheetTitle>{step ? t("stepNumber", { number: step.number }) : finding ? t("evidenceBranch") : t("sourceRecord")}</SheetTitle>
-      <SheetDescription className="break-words">{selected.kind === "record" ? selected.title : step ? timelineCaption(t, step) : finding?.title}</SheetDescription></SheetHeader>
-    <div className="min-h-0 flex-1 space-y-3 overflow-auto text-sm">
+    <SheetHeader><SheetTitle>{step ? t("stepNumber", { number: step.number }) : finding ? t("evidenceBranch") : selected.kind === "outcome" ? t("runOutcome") : t("sourceRecord")}</SheetTitle>
+      <SheetDescription className="break-words">{selected.kind === "record" || selected.kind === "outcome" ? selected.title : step ? timelineCaption(t, step) : finding?.title}</SheetDescription></SheetHeader>
+    <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 pb-4 text-sm">
       {step && <>
         <p>{step.tool} · {t(`states.${step.state}`)}{step.round ? ` · ${t("roundBatch", { round: step.round, batch: step.batch ?? 0 })}` : ""}</p>
         <p className="text-xs text-muted-foreground">{t("recordedAt")} {format(step.recordedAt)}</p>
@@ -91,7 +97,18 @@ export function TimelineDetails({ selected, user, conversation, close, go }: { s
         <SavedRecord user={user} conversation={conversation} id={step.activityId} label={t("callRecord")} />
         {step.resultId && <SavedRecord user={user} conversation={conversation} id={step.resultId} label={t("returnRecord")} />}
       </>}
-      {selected.kind === "record" && <><p className="whitespace-pre-wrap break-words">{selected.text}</p>{selected.id && <SavedRecord user={user} conversation={conversation} id={selected.id} label={t("sourceRecord")} />}</>}
+      {(selected.kind === "record" || selected.kind === "outcome") && <>
+        <p aria-live="polite" className="whitespace-pre-wrap break-words">{selected.text}</p>
+        {selected.id && <SavedRecord user={user} conversation={conversation} id={selected.id} label={t("sourceRecord")} />}
+      </>}
+      {selected.kind === "outcome" && (["terminalRecord", "lastProgress"] as const).map(key => {
+        const item = selected[key]
+        return item && <section key={key} className="space-y-2 border-t pt-3">
+          <h4 className={textRole.sectionTitle}>{t(key)}</h4>
+          <p className="whitespace-pre-wrap break-words">{item.text || t("noSummary")}</p>
+          {item.activityId && <SavedRecord user={user} conversation={conversation} id={item.activityId} label={t("sourceRecord")} />}
+        </section>
+      })}
       {finding && <>
         <p>{t("vulnerabilityId", { id: finding.vulnerabilityId })} · {t("currentReview")} · {t(finding.reviewed ? "states.reviewed" : "states.pending_review")}</p>
         {finding.step ? <Button size="sm" variant="outline" onClick={() => go(finding.step!)}>{t("goToStep", { number: finding.step })}</Button> : <p>{t("unlinked")}</p>}
@@ -100,7 +117,21 @@ export function TimelineDetails({ selected, user, conversation, close, go }: { s
           <Button size="sm" variant="link" onClick={() => go(source.step)}>{t("sharedEvidence", { number: source.step })}</Button>
           <SavedRecord user={user} conversation={conversation} id={source.activityId} label={t("returnRecord")} />
         </div>)}
-        <h4 className="font-medium">{t("evidence")}</h4><VulnerabilityEvidencePanel vulnerabilityId={finding.vulnerabilityId} />
+        <Tabs key={finding.receiptId} defaultValue="receipt">
+          <TabsList variant="content" aria-label={t("evidence")}>
+            <TabsTrigger value="receipt">{t("receiptEvidence")}</TabsTrigger>
+            <TabsTrigger value="history">{t("historyEvidence")}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="receipt" className="space-y-3">
+            <p className={textRole.bodySubtle}>{t("receiptNumber", { id: finding.receiptId })}
+              {finding.registeredAt && <> · {new Date(finding.registeredAt).toLocaleString(locale)}</>}</p>
+            <VulnerabilityEvidencePanel vulnerabilityId={finding.vulnerabilityId} receipt={{ conversation, run, receiptId: finding.receiptId }} />
+          </TabsContent>
+          <TabsContent value="history" className="space-y-3">
+            <p className={textRole.bodySubtle}>{t("historyScope")}</p>
+            <VulnerabilityEvidencePanel vulnerabilityId={finding.vulnerabilityId} groupByReceipt />
+          </TabsContent>
+        </Tabs>
       </>}
     </div>
   </SheetContent></Sheet>

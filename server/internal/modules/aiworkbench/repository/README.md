@@ -42,6 +42,20 @@ pauses/failures from their saved completion/update timestamps.
 
 The authenticated exploration endpoint also accepts `view=timeline`. Its overview covers the selected run, while `from` pages the merged call/result cards in durable call order. Only an opened source drawer fetches full activity detail. User checklist items and asset mentions come from the saved user message. A completed Todo item represents the recorded checklist status.
 
+For a pinned run, `anchor` identifies the first call by its activity ID. The
+response reports the resolved `from` ordinal and flags a missing anchor or an
+out-of-range position with `positionAdjusted`. The first 16 receipts form a
+stable `mapFindings` preview independent of `afterFinding`. Successful terminal
+answers populate `conclusion`. Other endings can expose a `terminalRecord` or
+`lastProgress` separately. The scoped
+`GET /v1/aiConversations/:conversation/runs/:run/receipts/:receipt/evidence`
+returns just the selected receipt's snapshot.
+
+Multi-page calls reuse parsed metadata for up to two minutes across at most
+eight runs and 16,000 calls per store. Each read rechecks ownership, the event
+count, highest ID and number of recorded starts in its own transaction.
+Registration links, review states and page details are read from that snapshot.
+
 Each section includes a task purpose and its source activity IDs. A successful checklist update with one active item or a public task declaration establishes a boundary. Older runs can present localized topics inferred from several recorded steps. The response labels the source and keeps the chronological ordinals for paging and evidence links. An unsupported purpose is reported as unknown.
 
 Migration 84 adds optional observation fields for interactive chat. Actual start and finish timestamps surround the tool implementation after admission. A fresh occurrence ID pairs each returned record even if the provider repeats its tool ID. Overlap requires intersecting measured intervals. An older ambiguous pair stays unresolved. A registered finding can link to its originating call and earlier successful reads of the same saved evidence through scoped activity IDs.

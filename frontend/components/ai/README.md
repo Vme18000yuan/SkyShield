@@ -16,14 +16,17 @@ in `CodeScan-Artex/web/src/components/exploration-graph.tsx` (revision `74d34c7`
 AGPL-3.0). The layering algorithm is adapted in `conversation-graph-layout.ts`.
 The conversation API remains the source of all titles, occurrence IDs and links.
 
-- The canvas is the primary view. Step, checklist and finding collections open
-  in a shared `Sheet`; raw records load only when explicitly expanded.
+- The ordered timeline is the default. Graph view shares the selected run and
+  step. Both views show the title source even when the subject is available.
+  Open outcome details follow the selected run through completion.
+- Step, checklist and finding collections open in a shared `Sheet`. The evidence
+  tab starts with one receipt. Switching to history requests the aggregate.
 - `contains` means a recorded section belongs to this run. Section numbers and
   step ranges carry chronology. `registration` and `citation` require saved
   evidence links. Do not turn chronology into an inferred causal edge.
-- Six sections are shown per graph window for readable density. Every loaded
-  finding in that window is rendered, including unlinked findings; unknown
-  sources stay disconnected. The finding drawer retains API pagination.
+- Six sections are shown per graph window in chronological order. A stable
+  preview and the first registration in each visible section keep the graph
+  independent of drawer pagination. Unknown sources stay disconnected.
 - Nodes have a draggable header and a keyboard-operable shared `Button` body.
   Polling preserves dragged positions and viewport. Changing graph windows
   resets layout; the explicit reset button restores computed positions.

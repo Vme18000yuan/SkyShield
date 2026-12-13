@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query"
 import { getConversationTimeline, getConversationExplorationDetail } from "@/services/conversation-exploration.service"
 
-export function useConversationTimeline(user: number, conversation: string, run: string, beforeRun: string, from: number, afterFinding: string, running: boolean) {
+export function useConversationTimeline(user: number, conversation: string, run: string, beforeRun: string, from: number, afterFinding: string, running: boolean, anchor?: string) {
   return useQuery({
-    queryKey: ["conversation-timeline", user, conversation, run, beforeRun, from, afterFinding],
-    queryFn: ({ signal }) => getConversationTimeline(conversation, run, beforeRun, from, afterFinding, signal),
+    queryKey: ["conversation-timeline", user, conversation, run, beforeRun, from, afterFinding, ...(anchor ? [anchor] : [])],
+    queryFn: ({ signal }) => getConversationTimeline(conversation, run, beforeRun, from, afterFinding, signal, anchor),
     retry: false,
     placeholderData: previous => previous && run && previous.run?.id === run ? previous : undefined,
     refetchInterval: state => state.state.data?.run?.running || (!run && !beforeRun && running) ? 2500 : false,

@@ -22,6 +22,7 @@ type TimelineCounts struct {
 	Overlap     int `json:"overlap"`
 }
 type TimelineFinding struct {
+	RegisteredAt     time.Time        `json:"registeredAt"`
 	EvidenceSources  []TimelineSource `json:"evidenceSources,omitempty"`
 	ReceiptID        string           `json:"receiptId"`
 	VulnerabilityID  int              `json:"vulnerabilityId"`
@@ -87,32 +88,37 @@ type TimelineCheck struct {
 	ActivityID       string `json:"activityId"`
 }
 type ConversationTimeline struct {
-	Run             *ConversationExplorationRun  `json:"run"`
-	Runs            []ConversationExplorationRun `json:"runs"`
-	RunsBefore      string                       `json:"runsBefore,omitempty"`
-	Request         TimelineText                 `json:"request"`
-	Conclusion      TimelineText                 `json:"conclusion"`
-	Counts          TimelineCounts               `json:"counts"`
-	Sections        []TimelineSection            `json:"sections"`
-	Steps           []TimelineStep               `json:"steps"`
-	Checks          []TimelineCheck              `json:"checks"`
-	ChecksTruncated bool                         `json:"checksTruncated"`
-	Findings        []TimelineFinding            `json:"findings"`
-	FindingCount    int                          `json:"findingCount"`
-	NextFinding     string                       `json:"nextFinding,omitempty"`
-	Previous        int                          `json:"previous,omitempty"`
-	Next            int                          `json:"next,omitempty"`
+	Run              *ConversationExplorationRun  `json:"run"`
+	Runs             []ConversationExplorationRun `json:"runs"`
+	RunsBefore       string                       `json:"runsBefore,omitempty"`
+	Request          TimelineText                 `json:"request"`
+	Conclusion       TimelineText                 `json:"conclusion"`
+	LastProgress     *TimelineText                `json:"lastProgress,omitempty"`
+	TerminalRecord   *TimelineText                `json:"terminalRecord,omitempty"`
+	Counts           TimelineCounts               `json:"counts"`
+	Sections         []TimelineSection            `json:"sections"`
+	Steps            []TimelineStep               `json:"steps"`
+	Checks           []TimelineCheck              `json:"checks"`
+	ChecksTruncated  bool                         `json:"checksTruncated"`
+	Findings         []TimelineFinding            `json:"findings"`
+	MapFindings      []TimelineFinding            `json:"mapFindings"`
+	FindingCount     int                          `json:"findingCount"`
+	From             int                          `json:"from"`
+	PositionAdjusted bool                         `json:"positionAdjusted,omitempty"`
+	NextFinding      string                       `json:"nextFinding,omitempty"`
+	Previous         int                          `json:"previous,omitempty"`
+	Next             int                          `json:"next,omitempty"`
 }
 
-func (f *ConversationFacade) Timeline(ctx context.Context, user int, id, run, beforeRun string, from int, afterFinding int64) (*ConversationTimeline, error) {
-	if user <= 0 || !validConversationID(id) || (run != "" && !validConversationID(run)) || (beforeRun != "" && !validConversationID(beforeRun)) || from < 1 || afterFinding < 0 || ((from > 1 || afterFinding > 0) && run == "") {
+func (f *ConversationFacade) Timeline(ctx context.Context, user int, id, run, beforeRun string, from int, afterFinding, anchor int64) (*ConversationTimeline, error) {
+	if user <= 0 || !validConversationID(id) || (run != "" && !validConversationID(run)) || (beforeRun != "" && !validConversationID(beforeRun)) || from < 1 || afterFinding < 0 || anchor < 0 || ((from > 1 || afterFinding > 0 || anchor > 0) && run == "") {
 		return nil, ErrInvalidInput
 	}
 	store, ok := f.store.(interface {
-		ReadConversationTimeline(context.Context, int, string, string, string, int, int64) (*ConversationTimeline, error)
+		ReadConversationTimelineAt(context.Context, int, string, string, string, int, int64, int64) (*ConversationTimeline, error)
 	})
 	if !ok {
 		return nil, ErrConversationNotFound
 	}
-	return store.ReadConversationTimeline(ctx, user, id, run, beforeRun, from, afterFinding)
+	return store.ReadConversationTimelineAt(ctx, user, id, run, beforeRun, from, afterFinding, anchor)
 }

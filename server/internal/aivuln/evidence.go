@@ -10,8 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/google/uuid"
@@ -23,14 +25,17 @@ const maxEvidenceBytes = 128 << 10
 
 // Files are bounded immutable snapshots. Text is never rendered as HTML.
 type Evidence struct {
-	Name      string `json:"name"`
-	Source    string `json:"source"`
-	Text      string `json:"text,omitempty"`
-	Request   string `json:"request,omitempty"`
-	Response  string `json:"response,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
-	Error     string `json:"error,omitempty"`
+	ReceiptID    string     `json:"receiptId,omitempty"`
+	RunID        string     `json:"runId,omitempty"`
+	RegisteredAt *time.Time `json:"registeredAt,omitempty"`
+	Name         string     `json:"name"`
+	Source       string     `json:"source"`
+	Text         string     `json:"text,omitempty"`
+	Request      string     `json:"request,omitempty"`
+	Response     string     `json:"response,omitempty"`
+	SHA256       string     `json:"sha256,omitempty"`
+	Truncated    bool       `json:"truncated,omitempty"`
+	Error        string     `json:"error,omitempty"`
 }
 
 func safeEvidencePath(p string) bool {
@@ -124,6 +129,34 @@ func (s *Service) snapshot(ctx context.Context, user int, tenant, conversation s
 	return batch.json(), nil
 }
 
+// EvidenceForReceipt reads the immutable snapshot of one registration. Never
+// fall back to the aggregate if the selected run or receipt is unavailable.
+func (s *Service) EvidenceForReceipt(ctx context.Context, user int, conversation, run string, receipt int64) ([]Evidence, error) {
+	var raw []byte
+	err := dbtx.Resolve(ctx, s.db).WithContext(ctx).Raw(`
+		SELECT p.evidence FROM ai_conversation_vulnerability_report p
+		JOIN ai_conversation c ON c.id=p.conversation_id AND c.owner_user_id=p.owner_user_id AND c.tenant_id=p.tenant_id
+		JOIN tenant_membership m ON m.tenant_id=c.tenant_id AND m.user_id=c.owner_user_id
+		JOIN tenant t ON t.id=m.tenant_id AND t.status='active'
+		JOIN auth_user u ON u.id=m.user_id AND u.is_active
+		JOIN vulnerability v ON v.id=p.vulnerability_id
+		JOIN target a ON a.id=v.target_id AND a.deleted_at IS NULL
+		WHERE p.tenant_id=? AND p.owner_user_id=? AND p.conversation_id=? AND p.run_id=? AND p.id=?
+		AND tianqiong_ai.finding_case_review_conversation_visible(c.id)`,
+		assetapp.DefaultTenantID, user, conversation, run, receipt).Row().Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var items []Evidence
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 // EvidenceForVulnerability never accepts a client-supplied filesystem path.
 // Both conversation and info-gather evidence are restricted to their owner.
 func (s *Service) EvidenceForVulnerability(ctx context.Context, user, id int) ([]Evidence, error) {
@@ -139,13 +172,21 @@ func (s *Service) EvidenceForVulnerability(ctx context.Context, user, id int) ([
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Raw(`SELECT evidence FROM (SELECT id,evidence FROM ai_conversation_vulnerability_report WHERE vulnerability_id=? AND owner_user_id=? AND tenant_id=?::uuid UNION ALL SELECT source_report_id AS id,evidence FROM ai_vulnerability_evidence_snapshot WHERE vulnerability_id=? AND owner_user_id=? AND tenant_id=?::uuid) saved ORDER BY id`, id, user, assetapp.DefaultTenantID, id, user, assetapp.DefaultTenantID).Rows()
+	rows, err := db.Raw(`SELECT id,run_id,registered_at,evidence FROM (
+		SELECT id,run_id::text,created_at AS registered_at,evidence FROM ai_conversation_vulnerability_report
+		WHERE vulnerability_id=? AND owner_user_id=? AND tenant_id=?::uuid
+		UNION ALL SELECT source_report_id AS id,'',NULL,evidence FROM ai_vulnerability_evidence_snapshot
+		WHERE vulnerability_id=? AND owner_user_id=? AND tenant_id=?::uuid
+	) saved ORDER BY id`, id, user, assetapp.DefaultTenantID, id, user, assetapp.DefaultTenantID).Rows()
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var body []byte
-		if err = rows.Scan(&body); err != nil {
+		var receipt int64
+		var run string
+		var registeredAt *time.Time
+		if err = rows.Scan(&receipt, &run, &registeredAt, &body); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -153,6 +194,11 @@ func (s *Service) EvidenceForVulnerability(ctx context.Context, user, id int) ([
 		if err = json.Unmarshal(body, &found); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		for i := range found {
+			found[i].ReceiptID = strconv.FormatInt(receipt, 10)
+			found[i].RunID = run
+			found[i].RegisteredAt = registeredAt
 		}
 		items = append(items, found...)
 	}

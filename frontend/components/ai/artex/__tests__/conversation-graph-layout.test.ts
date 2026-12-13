@@ -16,6 +16,28 @@ function diagram(graph: ConversationTimeline) {
 }
 
 describe("layered conversation graph", () => {
+  it("preserves task order and graph membership when only the receipt list advances", () => {
+    const graph = fixture()
+    graph.sections.push({ ...graph.sections[0], first: 9, last: 25, findings: 17 })
+    const items = Array.from({ length: 17 }, (_, i) => ({
+      receiptId: String(i + 1), vulnerabilityId: i + 1, title: "Entry " + i, severity: "low", reviewed: false, step: 9 + i,
+    }))
+    graph.findingCount = items.length
+    graph.mapFindings = graph.findings = items.slice(0, 16)
+    graph.sections[2].firstFinding = items[0]
+    const first = diagram(graph)
+    graph.findings = items.slice(16)
+    const second = diagram(graph)
+    expect(first.shownFindings).toBe(16)
+    expect(second.nodes.map(n => n.id)).toEqual(first.nodes.map(n => n.id))
+    const rows = second.nodes.filter(n => n.data.kind === "section").map(n => n.position.y)
+    expect(rows[0]).toBeLessThan(rows[1])
+    expect(rows[1]).toBeLessThan(rows[2])
+    const focused = timelineDiagram({ graph, from: 9, choose: vi.fn(), goal: vi.fn(), outcome: vi.fn(), receipts: vi.fn(), focusedReceiptId: "17" }, t)
+    expect(focused.focusId).toBe("receipt-17")
+    expect(focused.edges.some(edge => edge.source === "section-9" && edge.target === "receipt-17")).toBe(true)
+  })
+
   it("layers branches without overlapping nodes, including cycles and missing endpoints", () => {
     const ids = ["root", "a", "b", "c", "d", "isolated"]
     const edges = [["root", "a"], ["root", "b"], ["a", "c"], ["b", "c"], ["c", "d"], ["d", "c"], ["missing", "a"]].map(([source, target]) => ({ source, target }))

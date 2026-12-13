@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,9 +18,11 @@ import (
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/permission"
 	"github.com/Autumn-27/norma/tool"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/yyhuni/lunafox/server/internal/airuntime"
 	"github.com/yyhuni/lunafox/server/internal/aivuln"
+	"github.com/yyhuni/lunafox/server/internal/auth"
 	securitywiring "github.com/yyhuni/lunafox/server/internal/bootstrap/wiring/security"
 	serverdatabase "github.com/yyhuni/lunafox/server/internal/database"
 	ai "github.com/yyhuni/lunafox/server/internal/modules/aiworkbench/application"
@@ -117,6 +122,42 @@ func TestConversationTimelineIsolatedPostgres(t *testing.T) {
 	legacy, err := store.ReadConversationExploration(ctx, owner, conversation, old, "", 0)
 	if err != nil || !legacy.HasMore || len(legacy.Nodes) == 0 {
 		t.Fatal("legacy exploration regression", err)
+	}
+	pinned, err := store.ReadConversationTimeline(ctx, owner, conversation, old, "", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := strconv.ParseInt(pinned.Steps[0].ActivityID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstPage, err := store.ReadConversationTimeline(ctx, owner, conversation, old, "", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstID, err := strconv.ParseInt(firstPage.Steps[0].ActivityID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove := func(id int64) {
+		t.Helper()
+		if err := airepo.NewResourceDeletionStore(orm).DeleteRecord(ctx, owner, "tool", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove(firstID)
+	moved, err := store.ReadConversationTimelineAt(ctx, owner, conversation, old, "", 25, 0, anchor)
+	if err != nil || moved.Counts.Steps != 143 || moved.From != 24 || moved.Steps[0].ActivityID != pinned.Steps[0].ActivityID {
+		t.Fatal("deleted earlier step displaced the saved activity", err)
+	}
+	remove(anchor)
+	nearby, err := store.ReadConversationTimelineAt(ctx, owner, conversation, old, "", 25, 0, anchor)
+	if err != nil || !nearby.PositionAdjusted || nearby.Steps[0].ActivityID != pinned.Steps[1].ActivityID {
+		t.Fatal("deleted anchor did not recover the next available step", err)
+	}
+	last, err := store.ReadConversationTimeline(ctx, owner, conversation, old, "", 145, 0)
+	if err != nil || !last.PositionAdjusted || len(last.Steps) == 0 || last.Previous == 0 || last.Next != 0 {
+		t.Fatal("out-of-range cursor left a nonempty run stranded", err)
 	}
 
 	run := uuid.NewString()
@@ -222,6 +263,69 @@ func TestConversationTimelineIsolatedPostgres(t *testing.T) {
 	if fmt.Sprint(page.Run.ID) != run {
 		t.Fatal("wrong run")
 	}
+	// A later run can add evidence to the same record. The earlier receipt
+	// must keep its original title and return only its own saved items.
+	later := uuid.NewString()
+	if err := store.BeginRun(ctx, owner, conversation, later, instance, "Compare totals"); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO ai_conversation_vulnerability_report(tenant_id,conversation_id,owner_user_id,run_id,tool_use_id,input_hash,vulnerability_id,report,evidence)
+		VALUES($1,$2,$3,$4,'later',$5,$6,'{"name":"New observation"}','[{"name":"later-only.txt","source":"artifact","text":"Later note"}]')`,
+		assets.DefaultTenantID, conversation, owner, later, strings.Repeat("9", 64), f.VulnerabilityID)
+	exec("UPDATE vulnerability SET display_name='Renamed' WHERE id=$1", f.VulnerabilityID)
+	previous, err := store.ReadConversationTimeline(ctx, owner, conversation, run, "", 1, 0)
+	if err != nil || previous.Findings[0].Title != "Saved observation" || previous.Findings[0].RegisteredAt.IsZero() {
+		t.Fatal("receipt title or registration time lost", err)
+	}
+	history, err := reports.EvidenceForVulnerability(ctx, owner, f.VulnerabilityID)
+	if err != nil || len(history) != 2 || history[0].ReceiptID != f.ReceiptID || history[1].RunID != later || history[1].RegisteredAt == nil {
+		t.Fatal("expected both registrations in the aggregate history", err)
+	}
+	engine := gin.New()
+	actor := owner
+	reports.RegisterRoutes(engine.Group("/v1", func(c *gin.Context) { c.Set("userClaims", &auth.Claims{UserID: actor}) }))
+	evidence := func(who int, convID, runID string, want int) {
+		t.Helper()
+		actor = who
+		response := httptest.NewRecorder()
+		endpoint := "/v1/aiConversations/" + convID + "/runs/" + runID + "/receipts/" + f.ReceiptID + "/evidence"
+		engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, endpoint, nil))
+		if response.Code != want || strings.Contains(response.Body.String(), "later-only.txt") {
+			t.Fatalf("wrong receipt response: status %d, want %d", response.Code, want)
+		}
+		if want == 200 && (!strings.Contains(response.Body.String(), "saved-exchange") || response.Header().Get("Cache-Control") != "no-store") {
+			t.Fatal("original receipt missing")
+		}
+	}
+	evidence(owner, conversation, run, 200)
+	evidence(owner, conversation, later, 404)
+	evidence(owner, uuid.NewString(), run, 404)
+	evidence(other, conversation, run, 404)
+	if err := store.AppendActivity(ctx, owner, conversation, later, instance, airuntime.Activity{Kind: "text", Detail: "Next I will compare totals"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishRunOutcome(ctx, owner, conversation, later, instance, "interrupted", "user_stop", ""); err != nil {
+		t.Fatal(err)
+	}
+	interrupted, err := store.ReadConversationTimeline(ctx, owner, conversation, later, "", 1, 0)
+	if err != nil || interrupted.Conclusion.Text != "" || interrupted.LastProgress == nil || interrupted.LastProgress.Text != "Next I will compare totals" {
+		t.Fatal("intermediate text was promoted to a conclusion", err)
+	}
+	exec(`INSERT INTO ai_conversation_vulnerability_report(tenant_id,conversation_id,owner_user_id,run_id,tool_use_id,input_hash,vulnerability_id,report,evidence)
+		SELECT $1,$2,$3,$4,'entry-'||n,$5,$6,'{}','[]' FROM generate_series(1,16) n`,
+		assets.DefaultTenantID, conversation, owner, later, strings.Repeat("b", 64), f.VulnerabilityID)
+	firstReceipts, err := store.ReadConversationTimeline(ctx, owner, conversation, later, "", 1, 0)
+	if err != nil || firstReceipts.FindingCount != 17 || len(firstReceipts.MapFindings) != 16 || firstReceipts.NextFinding == "" {
+		t.Fatal("missing registration preview", err)
+	}
+	cursor, err := strconv.ParseInt(firstReceipts.NextFinding, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err := store.ReadConversationTimeline(ctx, owner, conversation, later, "", 1, cursor)
+	if err != nil || len(end.Findings) != 1 || len(end.MapFindings) != 16 || end.MapFindings[0].ReceiptID != firstReceipts.MapFindings[0].ReceiptID {
+		t.Fatal("registration pagination changed the diagram", err)
+	}
 	verifyTimelineTaskPurposes(t, ctx, store, owner)
 }
 
@@ -280,5 +384,34 @@ func verifyTimelineTaskPurposes(t *testing.T, ctx context.Context, store *airepo
 	}
 	if v := read(35); v.Previous != 33 || v.Next != 0 || v.Counts.Steps != 35 {
 		t.Fatal("incomplete run")
+	}
+	// This run spans multiple pages and is now cached. A start time can
+	// arrive without a new row, followed by a result and the final answer.
+	timing := &harness.ToolTiming{Occurrence: "late", Round: 7, Batch: 7}
+	appendTimed := func(kind string) {
+		t.Helper()
+		if err := store.AppendActivity(ctx, owner, conv, run, instance, airuntime.Activity{Kind: kind, Tool: "Read", ToolUseID: "late", ToolTiming: timing, Detail: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendTimed("tool_use")
+	if v := read(36); len(v.Steps) != 1 || v.Steps[0].State != "awaiting" {
+		t.Fatal("new call missed")
+	}
+	timing.StartedAt = time.Now().UTC()
+	if err := store.MarkConversationToolStarted(ctx, owner, conv, run, instance, timing.Occurrence, timing.StartedAt); err != nil {
+		t.Fatal(err)
+	}
+	if v := read(36); v.Steps[0].State != "running" {
+		t.Fatal("start not refreshed")
+	}
+	timing.FinishedAt = timing.StartedAt.Add(time.Millisecond)
+	appendTimed("tool_result")
+	add("result", "", "", "Totals agree.", false)
+	if err := store.FinishRunOutcome(ctx, owner, conv, run, instance, "completed", "completed", ""); err != nil {
+		t.Fatal(err)
+	}
+	if v := read(36); v.Steps[0].State != "succeeded" || v.Conclusion.Text != "Totals agree." || v.LastProgress != nil {
+		t.Fatal("late result or final answer lost")
 	}
 }

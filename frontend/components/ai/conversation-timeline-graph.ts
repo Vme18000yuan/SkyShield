@@ -10,6 +10,7 @@ export type TimelineMapProps = {
   goal: () => void
   outcome: () => void
   receipts: (finding: TimelineFinding) => void
+  focusedReceiptId?: string
 }
 
 type Translator = {
@@ -42,6 +43,8 @@ type StageData = {
   selected?: boolean
   ordinal?: number
   cited?: boolean
+  outside?: boolean
+  registrations?: number
   open: () => void
 }
 export type MapNode = Node<StageData, "stage">
@@ -68,11 +71,11 @@ function outcomeBadge(run: ConversationTimeline["run"], t: Translator): Badge | 
   return { text: t.has(key) ? t(key) : run.status, tone }
 }
 
-export function timelineDiagram({ graph, from, choose, goal, outcome, receipts }: TimelineMapProps, t: Translator) {
+export function timelineDiagram({ graph, from, choose, goal, outcome, receipts, focusedReceiptId }: TimelineMapProps, t: Translator) {
   const index = Math.max(0, graph.sections.findIndex(s => s.first <= from && from <= s.last))
   const offset = Math.floor(index / sectionWindowSize) * sectionWindowSize
   const sections = graph.sections.slice(offset, offset + sectionWindowSize)
-  const focusId = graph.sections[index] ? `section-${graph.sections[index].first}` : "request"
+  let focusId = graph.sections[index] ? `section-${graph.sections[index].first}` : "request"
   const nodes: MapNode[] = []
   const edges: Edge[] = []
   const usedRelations = new Set<MapRelation>()
@@ -104,31 +107,41 @@ export function timelineDiagram({ graph, from, choose, goal, outcome, receipts }
       kind: "section", title: timelineTaskTitle(t, section.purpose), ordinal: offset + row + 1,
       label: t(`taskPurpose.sources.${section.purpose?.source ?? "unknown"}`),
       context: section.purpose?.subject,
-      meta: t("range", { first: section.first, last: section.last }),
+      registrations: section.findings,
+      meta: section.first === section.last ? t("stepNumber", { number: section.first }) : t("range", { first: section.first, last: section.last }),
       badge: sectionBadge(section, t), selected: section.first <= from && from <= section.last,
       open: () => choose(section.first),
     })
     link("request", id, "contains")
   }
-  // Keep every loaded receipt, including multiple receipts from one task and
-  // receipts without a recorded source. A missing link is never synthesized.
+  // The list cursor must not replace nodes on the map. Include at least one
+  // receipt from each visible section, even outside the run-wide preview.
   const findings = new Map<string, TimelineFinding>()
   for (const section of sections) if (section.firstFinding) findings.set(section.firstFinding.receiptId, section.firstFinding)
-  for (const finding of graph.findings) {
+  const focused = focusedReceiptId
+    ? graph.findings.find(item => item.receiptId === focusedReceiptId)
+      ?? graph.steps.find(item => item.finding?.receiptId === focusedReceiptId)?.finding
+    : undefined
+  const preview = graph.mapFindings ?? graph.findings
+  for (const finding of focused ? [...preview, focused] : preview) {
     if (finding.step === undefined || sections.some(section => section.first <= finding.step! && finding.step! <= section.last)) {
       findings.set(finding.receiptId, finding)
     }
   }
   for (const finding of findings.values()) {
     const target = `receipt-${finding.receiptId}`
+    const selected = finding.receiptId === focusedReceiptId
+    if (selected) focusId = target
     const source = sections.find(section => finding.step !== undefined && section.first <= finding.step && finding.step <= section.last)
     const sources = new Set<string>()
+    let outside = false
     for (const ref of finding.evidenceSources ?? []) {
       const origin = sections.find(section => section.first <= ref.step && ref.step <= section.last)
       if (origin) sources.add(`section-${origin.first}`)
+      else outside = true
     }
     add(target, {
-      kind: "finding", title: finding.title, cited: sources.size > 0, open: () => receipts(finding),
+      kind: "finding", title: finding.title, cited: sources.size > 0, outside, selected, open: () => receipts(finding),
       label: finding.step ? t("stepNumber", { number: finding.step }) : t("unlinked"), meta: `#${finding.vulnerabilityId}`,
       badge: { text: t(finding.reviewed ? "states.reviewed" : "states.pending_review"), tone: finding.reviewed ? "ok" : "neutral" },
     })
@@ -141,7 +154,17 @@ export function timelineDiagram({ graph, from, choose, goal, outcome, receipts }
     badge: outcomeBadge(graph.run, t),
   })
   link("request", "outcome", "summary")
+  if (findings.size > 4) {
+    // The legend already describes these branches. Repeating the same label
+    // on every fan-out edge makes dense diagrams illegible.
+    for (const edge of edges) if (edge.target.startsWith("receipt-") && edge.target !== focusId) edge.label = undefined
+  }
   const layout = explorationLayout(nodes.map(node => node.id), edges)
+  // Keep sections in chronological order even when a receipt would pull its
+  // source upwards during the layout's edge-crossing reduction.
+  const ordered = nodes.filter(node => node.data.kind === "section" || node.data.kind === "end")
+  const rows = ordered.map(node => layout.get(node.id)!.y).sort((a, b) => a - b)
+  ordered.forEach((node, i) => { layout.get(node.id)!.y = rows[i] })
   for (const node of nodes) node.position = layout.get(node.id)!
-  return { nodes, edges, usedRelations, offset, focusId }
+  return { nodes, edges, usedRelations, offset, focusId, shownFindings: findings.size }
 }

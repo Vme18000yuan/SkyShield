@@ -18,14 +18,15 @@ func (h *ConversationHandler) Exploration(c *gin.Context) {
 	if c.Query("view") == "timeline" {
 		from, err := strconv.Atoi(c.DefaultQuery("from", "1"))
 		after, findingErr := strconv.ParseInt(c.DefaultQuery("afterFinding", "0"), 10, 64)
+		anchor, anchorErr := strconv.ParseInt(c.DefaultQuery("anchor", "0"), 10, 64)
 		app, available := h.app.(interface {
-			Timeline(context.Context, int, string, string, string, int, int64) (*aiapp.ConversationTimeline, error)
+			Timeline(context.Context, int, string, string, string, int, int64, int64) (*aiapp.ConversationTimeline, error)
 		})
-		if err != nil || findingErr != nil || !available {
+		if err != nil || findingErr != nil || anchorErr != nil || !available {
 			conversationError(c, aiapp.ErrInvalidInput)
 			return
 		}
-		result, err := app.Timeline(c.Request.Context(), user, c.Param("conversation"), c.Query("run"), c.Query("beforeRun"), from, after)
+		result, err := app.Timeline(c.Request.Context(), user, c.Param("conversation"), c.Query("run"), c.Query("beforeRun"), from, after, anchor)
 		if err != nil {
 			conversationError(c, err)
 			return
